@@ -1,23 +1,38 @@
 #!/usr/bin/env bash
-# Blue Strait motor forkunu derler (macOS).
-#   blue_strait/build.sh [tools|templates|all] [--arch arm64|universal] [--no-install]
+# Blue Strait motor forkunu derler (macOS ana makinesinde).
+#   blue_strait/build.sh [tools|templates|windows|linux|desktop|all] [--arch arm64|universal]
+#                        [--linux-arch x86_64|arm64|all] [--no-install]
 # tools     : editör ikilisi; oyunda yalnız headless araç (import, export, testler) olarak kullanılır.
-# templates : oyunla giden motor (template_release + template_debug), macos.zip olarak paketlenir.
+# templates : macOS şablonları (template_release + template_debug), macos.zip olarak paketlenir.
+# windows   : Windows x86_64 şablonları, Mac'te MinGW-GCC ile çapraz derleme (brew install mingw-w64).
+# linux     : Linux şablonları, Docker'da Godot'nun resmi buildroot SDK'sıyla (glibc 2.28; Steam Deck dahil).
+#             Henüz sonuna kadar koşulmadı (README → Linux); desktop/all'a girmez, yalnız açıkça istenir.
+# desktop   : templates + windows (macOS + Windows, şimdiki Steam hedefleri).
+# all       : tools + desktop.
 # Kurulum: araç ~/.local/godot/blue-strait/godot, şablonlar Godot'nun export_templates/<sürüm>/ klasörüne.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
 
 what="${1:-all}"; shift || true
-arch="universal"; install=1
+arch="universal"; linux_arch="all"; install=1
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --arch) arch="$2"; shift 2 ;;
+        --linux-arch) linux_arch="$2"; shift 2 ;;
         --no-install) install=0; shift ;;
         *) echo "bilinmeyen seçenek: $1" >&2; exit 2 ;;
     esac
 done
-case "$what" in tools|templates|all) ;; *) echo "kullanım: $0 [tools|templates|all] [--arch arm64|universal] [--no-install]" >&2; exit 2 ;; esac
+case "$what" in tools|templates|windows|linux|desktop|all) ;; *) echo "kullanım: $0 [tools|templates|windows|linux|desktop|all] [--arch arm64|universal] [--linux-arch x86_64|arm64|all] [--no-install]" >&2; exit 2 ;; esac
+case "$linux_arch" in x86_64|arm64) ;; all) linux_arch="x86_64 arm64" ;; *) echo "--linux-arch: x86_64|arm64|all" >&2; exit 2 ;; esac
+wants() { # hedef adı: bu çağrı onu kapsıyor mu?
+    case "$1" in
+        tools) [[ "$what" == tools || "$what" == all ]] ;;
+        linux) [[ "$what" == linux ]] ;;
+        *) [[ "$what" == "$1" || "$what" == desktop || "$what" == all ]] ;;
+    esac
+}
 
 DEPS="$ROOT/bin/build_deps"
 MVK="$DEPS/moltenvk/MoltenVK/MoltenVK/static/MoltenVK.xcframework"
@@ -26,7 +41,7 @@ export BUILD_NAME="blue_strait"
 
 deps() {
     [[ -d "$DEPS/accesskit" ]] || python3 misc/scripts/install_accesskit.py
-    [[ -d "$DEPS/angle" ]] || python3 misc/scripts/install_angle.py
+    [[ -d "$DEPS/angle-x86_64-macos" ]] || python3 misc/scripts/install_angle.py
     if [[ ! -f "$MVK/macos-arm64_x86_64/libMoltenVK.a" ]]; then
         # Vulkan SDK yükleyicisi lisans onayı ister; MoltenVK'nın kendi sürümü (Apache-2.0) yeterli.
         local tag; tag="$(gh release view --repo KhronosGroup/MoltenVK --json tagName --jq .tagName)"
@@ -55,9 +70,82 @@ template_version() {
     python3 -c 'import version as v; n=f"{v.major}.{v.minor}"+(f".{v.patch}" if v.patch else ""); print(f"{n}.{v.status}{v.module_config}")'
 }
 
+template_dir() { echo "$HOME/Library/Application Support/Godot/export_templates/$(template_version)"; }
+
+install_template() { # kaynak hedef-adı
+    local dest; dest="$(template_dir)"
+    mkdir -p "$dest"
+    cp -f "$1" "$dest/$2"
+    template_version > "$dest/version.txt"
+    echo "kuruldu: $dest/$2"
+}
+
+# --- Windows: MinGW-GCC çapraz derleme -------------------------------------------------------------
+# D3D12 sürücüsü Godot'nun kendi Mesa NIR kütüphanesini (MIT) ister; install_d3d12_sdk_windows.py ayrıca
+# Microsoft'un Agility SDK ve PIX paketlerini indirir, onlar derleme için gerekmez (Agility yalnız isteğe
+# bağlı D3D12Core.dll kopyası, PIX profil aracı), bu yüzden yalnız NIR'i alıyoruz.
+deps_windows() {
+    command -v x86_64-w64-mingw32-gcc >/dev/null || { echo "MinGW yok: brew install mingw-w64" >&2; exit 1; }
+    local nir; nir="$(sed -n 's/^mesa_version = "\(.*\)"/\1/p' misc/scripts/install_d3d12_sdk_windows.py)"
+    if [[ "$(cat "$DEPS/mesa-x86_64-gcc/.version" 2>/dev/null)" != "$nir" ]]; then
+        local tmp; tmp="$(mktemp -d)"
+        gh release download "$nir" --repo godotengine/godot-nir-static --pattern godot-nir-static-x86_64-gcc-release.zip --dir "$tmp"
+        rm -rf "$DEPS/mesa-x86_64-gcc" && mkdir -p "$DEPS/mesa-x86_64-gcc"
+        unzip -q "$tmp/godot-nir-static-x86_64-gcc-release.zip" -d "$DEPS/mesa-x86_64-gcc" && rm -rf "$tmp"
+        echo "$nir" > "$DEPS/mesa-x86_64-gcc/.version"
+    fi
+}
+
+build_windows() {
+    deps_windows
+    local t
+    for t in template_release template_debug; do
+        local extra=(debug_symbols=no)
+        [[ "$t" == template_release ]] && extra+=(production=yes)
+        echo "== scons platform=windows arch=x86_64 target=$t ${extra[*]}"
+        scons platform=windows arch=x86_64 use_mingw=yes target="$t" "${extra[@]}" -j"$JOBS"
+        x86_64-w64-mingw32-strip "bin/godot.windows.$t.x86_64.exe" "bin/godot.windows.$t.x86_64.console.exe"
+    done
+    if [[ $install == 1 ]]; then
+        install_template bin/godot.windows.template_release.x86_64.exe windows_release_x86_64.exe
+        install_template bin/godot.windows.template_debug.x86_64.exe windows_debug_x86_64.exe
+        install_template bin/godot.windows.template_release.x86_64.console.exe windows_release_x86_64_console.exe
+        install_template bin/godot.windows.template_debug.x86_64.console.exe windows_debug_x86_64_console.exe
+    fi
+}
+
+# --- Linux: Docker + Godot buildroot SDK --------------------------------------------------------------
+# Kaynak ağacı Mac'teki klasörden değil bir Docker biriminden derlenir: hem dosya erişimi hızlı, hem de
+# aynı ağaçta eşzamanlı ikinci bir scons (.sconsign veritabanı, üretilen başlıklar) çakışmaz.
+LINUX_IMAGE="blue-strait-linux-builder"
+LINUX_VOLUME="blue-strait-godot-src"
+
+build_linux() {
+    command -v docker >/dev/null && docker info >/dev/null 2>&1 || { echo "Docker çalışmıyor (Docker Desktop'u aç)." >&2; exit 1; }
+    docker build --platform linux/amd64 -q -t "$LINUX_IMAGE" blue_strait/linux >/dev/null
+    docker volume create "$LINUX_VOLUME" >/dev/null
+    local hash; hash="$(git rev-parse HEAD)"
+    echo "== kaynak Docker birimine eşitleniyor ($hash)"
+    { git ls-files -z; find bin/build_deps/accesskit -type f -print0; } \
+        | COPYFILE_DISABLE=1 tar --null -T - -cf - \
+        | docker run --rm -i --platform linux/amd64 -v "$LINUX_VOLUME:/src" --entrypoint sh "$LINUX_IMAGE" \
+            -c "tar -xf - -C /src && mkdir -p /src/.git && echo $hash > /src/.git/HEAD"
+    mkdir -p bin/linux
+    # shellcheck disable=SC2086
+    docker run --rm --platform linux/amd64 -v "$LINUX_VOLUME:/src" -v "$ROOT/bin/linux:/out" \
+        -e BUILD_NAME="$BUILD_NAME" "$LINUX_IMAGE" $linux_arch
+    if [[ $install == 1 ]]; then
+        local a
+        for a in $linux_arch; do
+            install_template "bin/linux/godot.linuxbsd.template_release.$a" "linux_release.$a"
+            install_template "bin/linux/godot.linuxbsd.template_debug.$a" "linux_debug.$a"
+        done
+    fi
+}
+
 deps
 
-if [[ "$what" == tools || "$what" == all ]]; then
+if wants tools; then
     build editor arm64
     if [[ $install == 1 ]]; then
         mkdir -p "$HOME/.local/godot/blue-strait"
@@ -66,7 +154,7 @@ if [[ "$what" == tools || "$what" == all ]]; then
     fi
 fi
 
-if [[ "$what" == templates || "$what" == all ]]; then
+if wants templates; then
     for a in $(archs); do
         build template_release "$a" production=yes debug_symbols=no
         build template_debug "$a" debug_symbols=no
@@ -82,12 +170,8 @@ if [[ "$what" == templates || "$what" == all ]]; then
     chmod +x "$pkg/macos_template.app/Contents/MacOS/"*
     (cd "$pkg" && rm -f macos.zip && zip -q -r -X macos.zip macos_template.app)
 
-    ver="$(template_version)"
-    if [[ $install == 1 ]]; then
-        dest="$HOME/Library/Application Support/Godot/export_templates/$ver"
-        mkdir -p "$dest"
-        cp -f "$pkg/macos.zip" "$dest/macos.zip"
-        echo "$ver" > "$dest/version.txt"
-        echo "şablonlar kuruldu: $dest"
-    fi
+    [[ $install == 1 ]] && install_template "$pkg/macos.zip" macos.zip
 fi
+
+if wants windows; then build_windows; fi
+if wants linux; then build_linux; fi

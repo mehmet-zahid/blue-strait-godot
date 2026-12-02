@@ -24,23 +24,61 @@ Başlangıç noktası: upstream master, 2 Aralık 2026 (`8bcb7986fa`), sürüm *
   `bun run game:test` ve `bun run game:leaks` geçmeden motor değişikliği oyuna girmez.
 - Fork'a özgü dosyalar `blue_strait/` altında.
 
-## Derleme (macOS, Apple Silicon)
+## Derleme (macOS, Apple Silicon ana makinesi)
 
-Gerekenler: Xcode, `scons` (`brew install scons`), `gh`. AccessKit, ANGLE ve MoltenVK'yı betik
-`bin/build_deps/` altına kendisi indirir (Godot'nun kendi bağımlılık sürümleri + KhronosGroup MoltenVK).
+Gerekenler: Xcode, `scons` (`brew install scons`), `gh`; Windows için `brew install mingw-w64`; Linux için Docker
+Desktop (Rosetta açık). AccessKit, ANGLE, MoltenVK ve Mesa NIR'i betik `bin/build_deps/` altına kendisi indirir
+(Godot'nun kendi bağımlılık sürümleri + KhronosGroup MoltenVK).
 
 ```bash
-blue_strait/build.sh tools                    # araç ikilisi → ~/.local/godot/blue-strait/godot
-blue_strait/build.sh templates                # oyun motoru (universal) → export_templates/<sürüm>/macos.zip
+blue_strait/build.sh tools                    # araç ikilisi → ~/.local/godot/blue-strait/godot (~5 dk)
+blue_strait/build.sh templates                # macOS (universal) → export_templates/<sürüm>/macos.zip (~18 dk)
 blue_strait/build.sh templates --arch arm64   # hızlı deneme: yalnız arm64
-blue_strait/build.sh all
+blue_strait/build.sh windows                  # Windows x86_64, MinGW-GCC çapraz derleme (~12 dk)
+blue_strait/build.sh linux                    # Linux x86_64 + arm64, Docker + buildroot SDK (yarım, aşağıya bak)
+blue_strait/build.sh desktop                  # templates + windows (Linux bilerek dahil değil)
+blue_strait/build.sh all                      # tools + desktop
 ```
 
 - **Araç (`target=editor`)**: editör arayüzünü kullanmıyoruz; bu ikili oyun deposunda yalnız komut satırı aracı:
   içe aktarma (`--import`), dışa aktarma (`--export-release`) ve testler. Oyunun `tools/godot.sh`'ı önce bunu bulur.
 - **Şablonlar (`template_release` `production=yes`, `template_debug`)**: oyuncuya giden motor. `BUILD_NAME=blue_strait`
-  olduğu için sürüm dizesi `4.8.rc.blue_strait.<hash>` görünür.
-- Windows ve Linux şablonları henüz bu makinede derlenmiyor (çapraz derleme araç zinciri gerekiyor).
+  olduğu için sürüm dizesi `4.8.rc.blue_strait.<hash>` görünür. Kurulan dosyalar Godot'nun beklediği adlarla:
+  `macos.zip`, `windows_{release,debug}_x86_64.exe` (+ `_console.exe` sarmalayıcıları),
+  `linux_{release,debug}.{x86_64,arm64}`.
+
+### Windows (Mac'te çapraz derleme)
+
+- brew'un `mingw-w64` paketi (GCC, UCRT çalışma zamanı). `production=yes` MinGW'de tam LTO açar; 12 çekirdekte
+  release ~5,5 dk, debug ~7 dk. Çıktı statik bağlı: yalnız Windows sistem DLL'leri + UCRT (Windows 10/11'de yerleşik).
+- D3D12, Vulkan ve OpenGL (ANGLE) sürücülerinin üçü de içinde. D3D12 için yalnız Godot'nun `godot-nir-static`
+  kütüphanesi (MIT) indirilir. `install_d3d12_sdk_windows.py`'nin ayrıca indirdiği Microsoft Agility SDK ve PIX
+  derleme için gerekmez (Agility yalnız isteğe bağlı `D3D12Core.dll` kopyası; Windows'un kendi D3D12'si kullanılır),
+  bu yüzden alınmaz.
+
+### Linux (Docker + Godot buildroot SDK) — yarım bırakıldı
+
+Öncelik macOS ve Windows; Linux şablonları henüz derlenmedi ve kurulu değil (2 Aralık 2026, sahibin kararı:
+şimdilik zaman kaybı). Yol hazır ama sonuna kadar koşulmadı: imaj kuruldu, x86_64 release derlemesi ~%70'te
+durduruldu (hata yoktu). Gerektiğinde `blue_strait/build.sh linux` kaldığı yerden sürer (yarım nesneler Docker
+biriminde). Yer açmak için: `docker volume rm blue-strait-godot-src; docker image rm blue-strait-linux-builder`.
+
+
+- `blue_strait/linux/Dockerfile`: Debian + Godot'nun resmi buildroot SDK'ları (`godotengine/buildroot`, GCC 15,
+  glibc 2.28 sysroot; resmi Godot sürümleri de bununla derlenir). Şablonlar eski dağıtımlarda, Steam Runtime'da ve
+  Steam Deck'te (SteamOS) çalışır. SDK'lar x86_64 ana makine ikilisi; Apple Silicon'da Rosetta ile koşar.
+- Kaynak, Mac'teki klasörden değil `blue-strait-godot-src` Docker biriminden derlenir (`git ls-files` + AccessKit
+  tar ile kopyalanır, `.git/HEAD` sürüm hash'i için yazılır). Böylece dosya erişimi hızlı ve Mac tarafında aynı
+  anda koşan bir scons (macOS/Windows) ile `.sconsign` veritabanı çakışmaz. Çıktılar `bin/linux/` altına iner.
+- Docker Desktop varsayılanı 4 çekirdek: ölçülen hızla şablon başına ~20-25 dk + LTO bağlama (dört şablon
+  ~1,5-2 saat). Docker Desktop → Settings → Resources'ta çekirdek artırılırsa hızlanır.
+- arm64 şablonları "Linux Server arm64" (sunucu) preset'i için; GodotSteam'in Linux arm64 kütüphanesi yok.
+
+### Neden CI değil
+
+Forkun GitHub Actions'ı da aynı işi yapabilirdi, ama yerel yol ağsız ve beklemesiz çalışıyor, sürümü bizim
+makinemizdeki `blue-strait` dalı belirliyor ve upstream workflow'larına dokunmuyor. Makine değişirse ya da imzalı
+Windows derlemesi gerekirse CI yeniden düşünülür.
 
 ## Upstream'i içeri almak
 
