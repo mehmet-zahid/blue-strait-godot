@@ -56,12 +56,18 @@ blue_strait/build.sh all                      # tools + desktop
   derleme için gerekmez (Agility yalnız isteğe bağlı `D3D12Core.dll` kopyası; Windows'un kendi D3D12'si kullanılır),
   bu yüzden alınmaz.
 
-### Linux (Docker + Godot buildroot SDK) — yarım bırakıldı
+### Linux (Docker + Godot buildroot SDK)
 
-Öncelik macOS ve Windows; Linux şablonları henüz derlenmedi ve kurulu değil (2 Aralık 2026, sahibin kararı:
-şimdilik zaman kaybı). Yol hazır ama sonuna kadar koşulmadı: imaj kuruldu, x86_64 release derlemesi ~%70'te
-durduruldu (hata yoktu). Gerektiğinde `blue_strait/build.sh linux` kaldığı yerden sürer (yarım nesneler Docker
-biriminde). Yer açmak için: `docker volume rm blue-strait-godot-src; docker image rm blue-strait-linux-builder`.
+Öncelik macOS ve Windows; masaüstü Linux şablonları derlenmiyor (2 Aralık 2026, sahibin kararı). Derlenen tek Linux
+şablonu oda sunucusunun `linux_release.arm64`'ü (oyun deposunda `tools/server/build.sh arm64 --image`):
+
+```bash
+blue_strait/build.sh linux --linux-arch arm64 --release-only
+```
+
+3 Aralık 2026'da bununla derlendi ve oda sunucusu (Oracle, arm64) bu motorla çalışıyor. Derleme Mac uyurken uzar
+(bir koşu 8,5 saat sürdü); Mac'i uyanık tut. Yer açmak için:
+`docker volume rm blue-strait-godot-src; docker image rm blue-strait-linux-builder`.
 
 
 - `blue_strait/linux/Dockerfile`: Debian + Godot'nun resmi buildroot SDK'ları (`godotengine/buildroot`, GCC 15,

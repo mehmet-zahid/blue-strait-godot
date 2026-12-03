@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Blue Strait motor forkunu derler (macOS ana makinesinde).
 #   blue_strait/build.sh [tools|templates|windows|linux|desktop|all] [--arch arm64|universal]
-#                        [--linux-arch x86_64|arm64|all] [--no-install]
+#                        [--linux-arch x86_64|arm64|all] [--release-only] [--no-install]
 # tools     : editör ikilisi; oyunda yalnız headless araç (import, export, testler) olarak kullanılır.
 # templates : macOS şablonları (template_release + template_debug), macos.zip olarak paketlenir.
 # windows   : Windows x86_64 şablonları, Mac'te MinGW-GCC ile çapraz derleme (brew install mingw-w64).
 # linux     : Linux şablonları, Docker'da Godot'nun resmi buildroot SDK'sıyla (glibc 2.28; Steam Deck dahil).
-#             Henüz sonuna kadar koşulmadı (README → Linux); desktop/all'a girmez, yalnız açıkça istenir.
+#             desktop/all'a girmez, yalnız açıkça istenir; oda sunucusu için: linux --linux-arch arm64 --release-only.
 # desktop   : templates + windows (macOS + Windows, şimdiki Steam hedefleri).
 # all       : tools + desktop.
 # Kurulum: araç ~/.local/godot/blue-strait/godot, şablonlar Godot'nun export_templates/<sürüm>/ klasörüne.
@@ -15,11 +15,12 @@ cd "$(dirname "$0")/.."
 ROOT="$PWD"
 
 what="${1:-all}"; shift || true
-arch="universal"; linux_arch="all"; install=1
+arch="universal"; linux_arch="all"; linux_targets="template_release template_debug"; install=1
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --arch) arch="$2"; shift 2 ;;
         --linux-arch) linux_arch="$2"; shift 2 ;;
+        --release-only) linux_targets="template_release"; shift ;; # linux: yalnız template_release (oda sunucusu)
         --no-install) install=0; shift ;;
         *) echo "bilinmeyen seçenek: $1" >&2; exit 2 ;;
     esac
@@ -133,12 +134,13 @@ build_linux() {
     mkdir -p bin/linux
     # shellcheck disable=SC2086
     docker run --rm --platform linux/amd64 -v "$LINUX_VOLUME:/src" -v "$ROOT/bin/linux:/out" \
-        -e BUILD_NAME="$BUILD_NAME" "$LINUX_IMAGE" $linux_arch
+        -e BUILD_NAME="$BUILD_NAME" -e TARGETS="$linux_targets" "$LINUX_IMAGE" $linux_arch
     if [[ $install == 1 ]]; then
-        local a
+        local a t
         for a in $linux_arch; do
-            install_template "bin/linux/godot.linuxbsd.template_release.$a" "linux_release.$a"
-            install_template "bin/linux/godot.linuxbsd.template_debug.$a" "linux_debug.$a"
+            for t in $linux_targets; do
+                install_template "bin/linux/godot.linuxbsd.$t.$a" "linux_${t#template_}.$a"
+            done
         done
     fi
 }
