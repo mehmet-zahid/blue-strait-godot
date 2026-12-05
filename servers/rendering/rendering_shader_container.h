@@ -295,6 +295,9 @@ public:
 	Vector<Shader> shaders;
 
 	bool set_code_from_spirv(const String &p_shader_name, Span<RDC::ShaderStageSPIRVData> p_spirv);
+	// blue_strait: true when the container could not be built for its target and the shader has to be compiled on
+	// the device instead (the shader baker leaves such a group out of the export so the runtime compiles it).
+	virtual bool requires_runtime_compile() const { return false; }
 	RDC::ShaderReflection get_shader_reflection() const;
 	bool from_bytes(const PackedByteArray &p_bytes);
 	PackedByteArray to_bytes() const;

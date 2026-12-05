@@ -63,6 +63,9 @@ protected:
 	struct WorkResult {
 		// Since this result is per group, this vector will have gaps in the data it covers as the indices must stay relative to all variants.
 		Vector<PackedByteArray> variant_data;
+		// blue_strait: a variant of the group could not be built for the target (e.g. Metal: it needs a newer MSL than
+		// the export's minimum OS). The group is left out of the export and compiled on the device.
+		bool requires_runtime_compile = false;
 	};
 
 	struct ShaderGroupItem {

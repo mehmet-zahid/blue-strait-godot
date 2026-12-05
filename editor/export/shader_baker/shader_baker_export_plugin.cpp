@@ -222,6 +222,13 @@ void ShaderBakerExportPlugin::_end_customize_resources() {
 				MutexLock lock(shader_work_results_mutex);
 				work_result = shader_work_results[group_item.cache_path];
 			}
+			if (work_result.requires_runtime_compile) {
+				// blue_strait: not baked; the runtime misses it and compiles it on the device. Also drop a copy an
+				// earlier export may have left, or the file_cache pass below would add it back.
+				DirAccess::remove_absolute(shader_cache_export_path.path_join(group_item.cache_path));
+				print_verbose(vformat("Shader baker: %s left to the device (a variant could not be built for the target).", group_item.cache_path));
+				continue;
+			}
 
 			PackedByteArray cache_file_bytes = ShaderRD::save_shader_cache_bytes(group_item.variants, work_result.variant_data);
 			add_file(shader_cache_user_dir.path_join(group_item.cache_path), cache_file_bytes, false);
@@ -435,6 +442,9 @@ void ShaderBakerExportPlugin::_process_work_item(WorkItem p_work_item) {
 			bool code_compiled = shader_container->set_code_from_spirv(p_work_item.shader_name, spirv_data);
 			if (unlikely(!code_compiled)) {
 				ERR_PRINT("Failed to compile code to native for SPIR-V.");
+			} else if (shader_container->requires_runtime_compile()) {
+				MutexLock lock(shader_work_results_mutex);
+				shader_work_results[p_work_item.cache_path].requires_runtime_compile = true;
 			} else {
 				PackedByteArray shader_bytes = shader_container->to_bytes();
 				{
