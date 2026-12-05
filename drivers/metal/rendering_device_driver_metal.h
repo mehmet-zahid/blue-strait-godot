@@ -105,6 +105,7 @@ protected:
 	Mutex archive_mutex;
 	uint32_t archive_hits = 0;
 	uint32_t archive_misses = 0;
+	bool archive_save_failed = false; // a save failed this run: the file was removed, the next run starts over
 	// DEV: When true, attempting to create a pipeline will fail if it cannot use the archive.
 	bool archive_fail_on_miss = false;
 

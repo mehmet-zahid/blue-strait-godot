@@ -1636,7 +1636,8 @@ String RenderingDeviceDriverMetal::_pipeline_get_cache_path() const {
 	if (Engine::get_singleton()->is_editor_hint()) {
 		path += ".editor";
 	}
-	path += ".cache";
+	// v2: archives written before vertex-only pipelines were left out cannot be saved again (see pipeline creation).
+	path += ".v2.cache";
 
 	return path;
 }
@@ -1672,6 +1673,7 @@ bool RenderingDeviceDriverMetal::pipeline_cache_create(const Vector<uint8_t> &p_
 	archive_count = 0;
 	archive_hits = 0;
 	archive_misses = 0;
+	archive_save_failed = false;
 	print_verbose(vformat("Metal pipeline archive %s: %s", existed ? "loaded" : "created", path));
 	return true;
 }
@@ -1694,6 +1696,9 @@ Vector<uint8_t> RenderingDeviceDriverMetal::pipeline_cache_serialize() {
 		return Vector<uint8_t>();
 	}
 	MutexLock lock(archive_mutex);
+	if (archive_save_failed) {
+		return Vector<uint8_t>();
+	}
 	String path = _pipeline_get_cache_path();
 	// Written next to it, then moved over it: a quit during the write never leaves a torn archive.
 	String tmp = path + ".tmp";
@@ -1704,7 +1709,12 @@ Vector<uint8_t> RenderingDeviceDriverMetal::pipeline_cache_serialize() {
 		da->rename(tmp, path);
 		print_verbose(vformat("Metal pipeline archive saved: %d new pipelines this run, %d from the archive, %d compiled", archive_count, archive_hits, archive_misses));
 	} else {
-		print_error(vformat("Metal pipeline archive not saved: %s", error ? String(error->localizedDescription()->utf8String()) : String("unknown error")));
+		// An archive that cannot be written once never can (an entry the archiver rejects stays in it): drop the
+		// file so the next run builds a fresh one, and stop trying for this run.
+		archive_save_failed = true;
+		DirAccess::remove_absolute(tmp);
+		DirAccess::remove_absolute(path);
+		print_error(vformat("Metal pipeline archive not saved (%s); the next run starts a new one.", error ? String(error->localizedDescription()->utf8String()) : String("unknown error")));
 	}
 	return Vector<uint8_t>(); // the driver keeps its own file; the RenderingDevice writes nothing
 }
@@ -2317,10 +2327,15 @@ RDD::PipelineID RenderingDeviceDriverMetal::render_pipeline_create(
 			archive_hits += 1;
 		} else {
 			archive_misses += 1;
-			if (arc->addRenderPipelineFunctions(desc.get(), &error)) {
-				archive_count += 1;
-			} else {
-				print_error(error->localizedDescription()->utf8String());
+			// blue_strait: a pipeline without a fragment function (depth prepass, shadows) cannot be serialized:
+			// one such entry makes serializeToURL fail for the whole archive ("expecting 'fragment' stage"). Those
+			// compile fast and stay in the OS's own Metal cache, so they are left out.
+			if (shader->frag) {
+				if (arc->addRenderPipelineFunctions(desc.get(), &error)) {
+					archive_count += 1;
+				} else {
+					print_error(error->localizedDescription()->utf8String());
+				}
 			}
 		}
 	}
