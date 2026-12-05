@@ -100,6 +100,11 @@ protected:
 
 	NS::SharedPtr<MTL::BinaryArchive> archive;
 	uint32_t archive_count = 0;
+	// blue_strait: adding to and serializing the archive happen from pipeline-compile worker threads and the
+	// pipeline cache save task; one at a time.
+	Mutex archive_mutex;
+	uint32_t archive_hits = 0;
+	uint32_t archive_misses = 0;
 	// DEV: When true, attempting to create a pipeline will fail if it cannot use the archive.
 	bool archive_fail_on_miss = false;
 
