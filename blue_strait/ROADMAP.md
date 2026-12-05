@@ -201,7 +201,14 @@ Sahne: İLK IŞIK, katapultta bekleyen kokpit (gemi 40 km'de), `--cockpit=3d --f
    İndirme sayfasındaki oyuncu paketleri henüz eski (protokol 7). Eski plan: `tools/godot.sh`'ın double aracı seçmesi, oda sunucusu imajının double şablonla yeniden
    kurulup sunucuya yüklenmesi, istemci dışa aktarımlarının double şablonla yapılması. Hepsi aynı anda: sim ve ağ
    farklı hassasiyetteki eşler arasında tutmaz (artık el sıkışma reddediyor).
-5. Geçişten sonra: kokpit hilesinin (`cockpit_seat.gdshaderinc`, `prev_seat_*`) silinmesi, `game:test`,
+5. **Motor hatası (5 Aralık 2026, düzeltildi):** upstream double derlemede kamera konumunu sahne verisine ters işaretle
+   yazıyordu (`render_scene_data_rd.cpp` `split_double(-origin)`); `CAMERA_POSITION_WORLD` ve `INV_VIEW_MATRIX[3]`
+   okuyan her shader yanlış konum alıyordu: art yakıcı alevi (kameradan ışın yürüten `plume.gdshader`) kayboluyor, zemin
+   örtüsü (kameraya uzaklıkla solan) siliniyor, pist ışıkları büyüyordu; motorun kendi yükseklik sisi de etkileniyordu.
+   Düzeltme: konum doğru işaretle yazılır, Forward+ ve Mobile vertex shader'ları çift-float çiftini çıkarır (işaret
+   çevirmek kayıpsız). Tek ve double motorla `fx_review` (art yakıcı) ve `front_look_review` (zemin) kareleri birebir
+   aynı. Upstream'e gönderilmez (ADR 0015).
+6. Geçişten sonra: kokpit hilesinin (`cockpit_seat.gdshaderinc`, `prev_seat_*`) silinmesi, `game:test`,
    `game:leaks`, kokpit ölçümünün tekrarı ve gözle gölge kontrolü; troubleshooting notunun güncellenmesi.
 
 ### A2. Kameraya göreli render
