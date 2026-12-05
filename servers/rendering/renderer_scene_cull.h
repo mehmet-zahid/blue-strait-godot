@@ -1104,6 +1104,7 @@ public:
 				real_t bias_scale;
 				real_t range_begin;
 				Vector2 uv_scale;
+				bool reuse = false; // blue_strait: last update's shadow map is kept this frame (no cull, no render)
 
 			} cascades[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES]; //max 4 cascades
 			uint32_t cascade_count;
@@ -1127,6 +1128,20 @@ public:
 
 		Frustum frustum;
 	} cull;
+
+	// blue_strait: staggered far cascades (rendering/lights_and_shadows/directional_shadow/far_cascade_update_interval).
+	// The cascades of a directional light as last rendered, kept per light instance: a far cascade that is not due
+	// this frame uses them, so its shadow map in the atlas and the transform the shaders read stay consistent.
+	struct DirectionalCascadeCache {
+		Cull::Shadow::Cascade cascades[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES];
+		Vector2 centers[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES]; // in the light's plane
+		real_t radii[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES] = {};
+		bool valid[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES] = {};
+		Basis light_basis;
+		int splits = 0;
+		real_t texture_size = 0;
+	};
+	HashMap<RID, DirectionalCascadeCache> directional_cascade_cache;
 
 	struct VisibilityCullData {
 		uint64_t viewport_mask;

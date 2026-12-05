@@ -35,6 +35,7 @@
 #include "core/math/geometry_3d.h"
 #include "core/object/callable_mp.h"
 #include "core/object/worker_thread_pool.h"
+#include "core/os/os.h"
 #include "servers/rendering/rendering_light_culler.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_default.h"
@@ -653,6 +654,7 @@ void RendererSceneCull::instance_set_base(RID p_instance, RID p_base) {
 					scenario->directional_lights.erase(light->D);
 					light->D = nullptr;
 				}
+				directional_cascade_cache.erase(light->instance); // blue_strait
 				RSG::light_storage->light_instance_free(light->instance);
 			} break;
 			case RSE::INSTANCE_PARTICLES_COLLISION: {
@@ -2397,6 +2399,49 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 			cull.shadows[p_shadow_index].cascades[i].uv_scale = uv_scale;
 		}
 	}
+
+	// blue_strait: staggered far cascades. With an interval N > 1 (Forward+ only: its directional atlas is cleared
+	// per rendered cascade then, see RenderForwardClustered), the far half of the cascades (2-3 of 4, 1 of 2) is
+	// re-rendered every N frames, each on its own frame; in between it keeps its last shadow map and transform.
+	// A cascade is re-rendered at once when its fit moved (camera translation or rotation: centre > 10% of its
+	// radius, radius > 5%), the light turned, the split or the atlas size changed, or it has no last render (a
+	// second camera in the same scenario thus always renders: its fit differs). blue_strait/ROADMAP.md B.
+	const int interval = GLOBAL_GET("rendering/lights_and_shadows/directional_shadow/far_cascade_update_interval");
+	const bool stagger = interval > 1 && splits >= 2 && OS::get_singleton()->get_current_rendering_method() == "forward_plus";
+	if (!stagger) {
+		for (int i = 0; i < splits; i++) {
+			cull.shadows[p_shadow_index].cascades[i].reuse = false;
+		}
+		directional_cascade_cache.erase(light->instance);
+		return;
+	}
+	DirectionalCascadeCache &cache = directional_cascade_cache[light->instance];
+	const bool same_layout = cache.splits == splits && cache.texture_size == texture_size && cache.light_basis.is_equal_approx(light_transform.basis);
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
+	const int first_far = splits == 4 ? 2 : 1;
+	for (int i = 0; i < splits; i++) {
+		Cull::Shadow::Cascade &c = cull.shadows[p_shadow_index].cascades[i];
+		c.reuse = false;
+		const Vector3 x_axis = c.transform.basis.get_column(Vector3::AXIS_X);
+		const Vector3 y_axis = c.transform.basis.get_column(Vector3::AXIS_Y);
+		const Vector2 center(x_axis.dot(c.transform.origin), y_axis.dot(c.transform.origin));
+		const real_t radius = c.shadow_texel_size * texture_size * 0.5;
+		const bool due = i < first_far || !same_layout || !cache.valid[i] || (frame + i) % uint64_t(interval) == 0 ||
+				cache.centers[i].distance_to(center) > radius * 0.1 || Math::abs(cache.radii[i] - radius) > radius * 0.05 ||
+				!Math::is_equal_approx(cache.cascades[i].split, c.split);
+		if (due) {
+			cache.cascades[i] = c;
+			cache.centers[i] = center;
+			cache.radii[i] = radius;
+			cache.valid[i] = true;
+		} else {
+			c = cache.cascades[i];
+			c.reuse = true;
+		}
+	}
+	cache.splits = splits;
+	cache.texture_size = texture_size;
+	cache.light_basis = light_transform.basis;
 }
 
 bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, RID p_shadow_atlas, Scenario *p_scenario, float p_screen_mesh_lod_threshold, uint32_t p_visible_layers) {
@@ -3266,6 +3311,9 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 
 			for (uint32_t j = 0; j < cull_data.cull->shadow_count; j++) {
 				for (uint32_t k = 0; k < cull_data.cull->shadows[j].cascade_count; k++) {
+					if (cull_data.cull->shadows[j].cascades[k].reuse) {
+						continue; // blue_strait: kept from its last render this frame
+					}
 					if (!light_culler->cull_directional_light(cull_data.scenario->instance_aabbs[i], j, k)) { // pass the cascade index
 						continue;
 					}
@@ -3508,6 +3556,9 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		for (uint32_t i = 0; i < cull.shadow_count; i++) {
 			for (uint32_t j = 0; j < cull.shadows[i].cascade_count; j++) {
 				const Cull::Shadow::Cascade &c = cull.shadows[i].cascades[j];
+				if (c.reuse) {
+					continue; // blue_strait: its shadow map and transform from the last render stay as they are
+				}
 				//			print_line("shadow " + itos(i) + " cascade " + itos(j) + " elements: " + itos(c.cull_result.size()));
 				RSG::light_storage->light_instance_set_shadow_transform(cull.shadows[i].light_instance, c.projection, c.transform, c.zfar, c.split, j, c.shadow_texel_size, c.bias_scale, c.range_begin, c.uv_scale);
 				if (max_shadows_used == MAX_UPDATE_SHADOWS) {

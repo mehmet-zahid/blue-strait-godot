@@ -168,7 +168,9 @@ if wants tools; then
     [[ $double == 1 ]] && tool_dir="$HOME/.local/godot/blue-strait-double"
     if [[ $install == 1 ]]; then
         mkdir -p "$tool_dir"
-        cp -f "$bin_tool" "$tool_dir/godot"
+        # yanına kopyala, sonra taşı: çalışan bir araç (arka planda dışa aktarma) eski dosyada kalır, yerinde
+        # değiştirilen ikiliyi macOS öldürebilir
+        cp -f "$bin_tool" "$tool_dir/godot.new" && mv -f "$tool_dir/godot.new" "$tool_dir/godot"
         echo "araç kuruldu: $tool_dir/godot ($("$tool_dir/godot" --version))"
     fi
 fi
@@ -178,7 +180,8 @@ if wants profile; then
     build editor arm64 profiler=instruments extra_suffix=instruments debug_symbols=yes # semboller: Instruments adları göstersin
     if [[ $install == 1 ]]; then
         mkdir -p "$HOME/.local/godot/blue-strait-profile"
-        cp -f "bin/godot.macos.editor$SFX.arm64.instruments" "$HOME/.local/godot/blue-strait-profile/godot"
+        cp -f "bin/godot.macos.editor$SFX.arm64.instruments" "$HOME/.local/godot/blue-strait-profile/godot.new"
+        mv -f "$HOME/.local/godot/blue-strait-profile/godot.new" "$HOME/.local/godot/blue-strait-profile/godot"
         echo "profil aracı kuruldu: $HOME/.local/godot/blue-strait-profile/godot ($("$HOME/.local/godot/blue-strait-profile/godot" --version))"
     fi
 fi
