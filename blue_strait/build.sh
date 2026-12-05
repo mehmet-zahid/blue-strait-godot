@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Blue Strait motor forkunu derler (macOS ana makinesinde).
 #   blue_strait/build.sh [tools|templates|windows|linux|desktop|all] [--arch arm64|universal]
-#                        [--linux-arch x86_64|arm64|all] [--release-only] [--no-install] [--double]
+#                        [--linux-arch x86_64|arm64|all] [--release-only] [--no-install] [--single]
 # tools     : editör ikilisi; oyunda yalnız headless araç (import, export, testler) olarak kullanılır.
 # templates : macOS şablonları (template_release + template_debug), macos.zip olarak paketlenir.
 # windows   : Windows x86_64 şablonları, Mac'te MinGW-GCC ile çapraz derleme (brew install mingw-w64).
@@ -9,27 +9,29 @@
 #             desktop/all'a girmez, yalnız açıkça istenir; oda sunucusu için: linux --linux-arch arm64 --release-only.
 # desktop   : templates + windows (macOS + Windows, şimdiki Steam hedefleri).
 # all       : tools + desktop.
-# Kurulum: araç ~/.local/godot/blue-strait/godot, şablonlar Godot'nun export_templates/<sürüm>/ klasörüne.
-# --double  : precision=double (ROADMAP A1) her hedefte. Araç ~/.local/godot/blue-strait-double/godot, şablonlar
-#             export_templates/<sürüm>.double/ klasörüne (Godot'nun double editörü orada arar, core/version.h).
-#             Nesne dosyaları ve ikililer .double sonekiyle ayrı tutulur, tek hassasiyetli derlemeyi bozmaz.
+# Hassasiyet: varsayılan precision=double (ROADMAP A1; oyun 5 Aralık 2026'dan beri double motorla). Araç
+#   ~/.local/godot/blue-strait-double/godot, şablonlar export_templates/<sürüm>.double/ (Godot'nun double editörü
+#   orada arar, core/version.h). İkililer ve nesne dosyaları .double sonekli.
+# --single  : eski tek hassasiyet (karşılaştırma ya da upstream hatası ayıklamak için): araç
+#   ~/.local/godot/blue-strait/godot, şablonlar export_templates/<sürüm>/. Oyun bunu kullanmaz.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
 
 what="${1:-all}"; shift || true
-arch="universal"; linux_arch="all"; linux_targets="template_release template_debug"; install=1; double=0
+arch="universal"; linux_arch="all"; linux_targets="template_release template_debug"; install=1; double=1
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --arch) arch="$2"; shift 2 ;;
         --linux-arch) linux_arch="$2"; shift 2 ;;
         --release-only) linux_targets="template_release"; shift ;; # linux: yalnız template_release (oda sunucusu)
         --no-install) install=0; shift ;;
-        --double) double=1; shift ;;
+        --single) double=0; shift ;;
+        --double) double=1; shift ;; # eski adı, varsayılan zaten
         *) echo "bilinmeyen seçenek: $1" >&2; exit 2 ;;
     esac
 done
-case "$what" in tools|templates|windows|linux|desktop|all) ;; *) echo "kullanım: $0 [tools|templates|windows|linux|desktop|all] [--arch arm64|universal] [--linux-arch x86_64|arm64|all] [--no-install]" >&2; exit 2 ;; esac
+case "$what" in tools|templates|windows|linux|desktop|all) ;; *) echo "kullanım: $0 [tools|templates|windows|linux|desktop|all] [--arch arm64|universal] [--linux-arch x86_64|arm64|all] [--no-install] [--single]" >&2; exit 2 ;; esac
 P=(); SFX=""
 if [[ $double == 1 ]]; then P=(precision=double); SFX=".double"; fi
 case "$linux_arch" in x86_64|arm64) ;; all) linux_arch="x86_64 arm64" ;; *) echo "--linux-arch: x86_64|arm64|all" >&2; exit 2 ;; esac

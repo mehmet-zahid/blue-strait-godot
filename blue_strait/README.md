@@ -32,15 +32,19 @@ Gerekenler: Xcode, `scons` (`brew install scons`), `gh`; Windows için `brew ins
 Desktop (Rosetta açık). AccessKit, ANGLE, MoltenVK ve Mesa NIR'i betik `bin/build_deps/` altına kendisi indirir
 (Godot'nun kendi bağımlılık sürümleri + KhronosGroup MoltenVK).
 
+**Hassasiyet:** motor 5 Aralık 2026'dan beri `precision=double` derlenir (ROADMAP A1): 40 km'lik haritalarda float32'nin
+4 mm'lik adımı kokpiti ve gölgeleri titretiyordu. Her hedef varsayılan olarak double; `--single` eski hassasiyet.
+GodotSteam'in double kütüphaneleri `blue_strait/build_godotsteam.sh --sdk <steamworks_sdk_165.zip>` ile derlenir.
+
 ```bash
-blue_strait/build.sh tools                    # araç ikilisi → ~/.local/godot/blue-strait/godot (~5 dk)
-blue_strait/build.sh templates                # macOS (universal) → export_templates/<sürüm>/macos.zip (~18 dk)
+blue_strait/build.sh tools                    # araç ikilisi → ~/.local/godot/blue-strait-double/godot (~5 dk)
+blue_strait/build.sh templates                # macOS (universal) → export_templates/<sürüm>.double/macos.zip (~18 dk)
 blue_strait/build.sh templates --arch arm64   # hızlı deneme: yalnız arm64
 blue_strait/build.sh windows                  # Windows x86_64, MinGW-GCC çapraz derleme (~12 dk)
 blue_strait/build.sh linux                    # Linux x86_64 + arm64, Docker + buildroot SDK (yarım, aşağıya bak)
 blue_strait/build.sh desktop                  # templates + windows (Linux bilerek dahil değil)
 blue_strait/build.sh all                      # tools + desktop
-blue_strait/build.sh tools --double           # precision=double araç → ~/.local/godot/blue-strait-double/godot (ROADMAP A1)
+blue_strait/build.sh tools --single           # eski tek hassasiyet → ~/.local/godot/blue-strait/godot (oyun kullanmaz)
 ```
 
 Görüntü ölçümü (`--write-movie` kaydı üstünde, `uv run --with numpy python ...`): `measure/jitter.py` ekran bölgesinin

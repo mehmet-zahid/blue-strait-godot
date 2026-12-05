@@ -15,7 +15,7 @@ bütçesi, `.claude/skills/blue-strait-troubleshooting/SKILL.md`, `game/data/des
 | 0.3 | Profiler şablonu | `build.sh` | yok | bekliyor |
 | 0.4 | PGO + CPU hedefi | `build.sh` | yok | bekliyor |
 | 0.5 | Güneşte contact shadows | oyun | yok | bekliyor |
-| A1 | `precision=double` | `build.sh` + oyun | yok | hazır (5 Ara): motor, şablonlar, GodotSteam, oyun; geçiş günü bekliyor |
+| A1 | `precision=double` | `build.sh` + oyun | yok | **bitti (5 Ara)**: oyun ve oda sunucusu double motorda |
 | A2 | Kameraya göreli render | motor | orta | ertelendi: A1 kokpit ve gölgeyi çözdü |
 | B | Gölge basamaklarını kademeli güncelleme | motor | düşük | bekliyor |
 | C | Ölçekleyiciler: FSR 3.1, DLSS, MetalFX ara kare | motor | orta | bekliyor |
@@ -195,7 +195,10 @@ Sahne: İLK IŞIK, katapultta bekleyen kokpit (gemi 40 km'de), `--cockpit=3d --f
      motorda aynı, yalnız kaotik dalaş ve dönüş değişiyor); ağ oturumu top ateşlenene kadar 60 → en çok 120 sn.
    - `SIM_HASH` testlerde sabit değerle kıyaslanmıyor, depoda kayıtlı replay yok. Yerelde (video için) kaydedilmiş
      replay'ler double motorda farklı oynar.
-4. **Geçiş günü (kalan):** `tools/godot.sh`'ın double aracı seçmesi, oda sunucusu imajının double şablonla yeniden
+4. ~~Geçiş günü.~~ Yapıldı (5 Aralık 2026): `build.sh` varsayılanı double (`--single` eski); oyunun `tools/godot.sh`'ı
+   double aracı seçer (oyun `bd06a875`); double motorla `game:test` 108/0, `game:leaks` temiz; oda sunucusu `bd06a875`
+   imajıyla güncellendi (protokol 8, geri dönüş `arm64-5028c0aa`), aynı commit'ten istemci internetten odaya girdi.
+   İndirme sayfasındaki oyuncu paketleri henüz eski (protokol 7). Eski plan: `tools/godot.sh`'ın double aracı seçmesi, oda sunucusu imajının double şablonla yeniden
    kurulup sunucuya yüklenmesi, istemci dışa aktarımlarının double şablonla yapılması. Hepsi aynı anda: sim ve ağ
    farklı hassasiyetteki eşler arasında tutmaz (artık el sıkışma reddediyor).
 5. Geçişten sonra: kokpit hilesinin (`cockpit_seat.gdshaderinc`, `prev_seat_*`) silinmesi, `game:test`,
