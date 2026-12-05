@@ -10,13 +10,13 @@ bütçesi, `.claude/skills/blue-strait-troubleshooting/SKILL.md`, `game/data/des
 
 | # | İş | Nerede | Merge riski | Durum |
 |---|---|---|---|---|
-| 0.1 | Shader Baker | oyun (`export_presets.cfg`, `tools/export.sh`) | yok | ölçüldü (5 Ara): ilk açılışa etkisi yok, kapalı; asıl çare 0.7 |
+| 0.1 | Shader Baker | oyun (`export_presets.cfg`, `tools/export.sh`) | yok | altyapı hazır (5 Ara), kapalı; Windows'ta ölçülecek |
 | 0.2 | Metal GPU zamanını yeniden ölç | oyun (`dyn_res`) | yok | **bitti (5 Ara)**: kod değişikliği gerekmedi |
 | 0.3 | Profiler şablonu | `build.sh` | yok | **bitti (5 Ara)**: `build.sh profile` |
 | 0.4 | PGO + CPU hedefi | `build.sh` | yok | bekliyor |
 | 0.5 | Güneşte contact shadows | oyun | yok | bekliyor |
 | 0.6 | 3B dokularda VRAM sıkıştırması | oyun (`.import`) | yok | bulundu (5 Ara): ~250 MB GPU belleği |
-| 0.7 | Metal pipeline önbelleği (MTLBinaryArchive) | motor | orta | bulundu (5 Ara): ilk açılışta ~2 dk bekleme |
+| 0.7 | Metal pipeline önbelleği (MTLBinaryArchive) | motor | orta | 1. adım yapıldı (5 Ara); Mac ilk açılışı duraklatıldı |
 | A1 | `precision=double` | `build.sh` + oyun | yok | **bitti (5 Ara)**: oyun ve oda sunucusu double motorda |
 | A2 | Kameraya göreli render | motor | orta | ertelendi: A1 kokpit ve gölgeyi çözdü |
 | B | Gölge basamaklarını kademeli güncelleme | motor | düşük | bekliyor |
@@ -28,6 +28,22 @@ bütçesi, `.claude/skills/blue-strait-troubleshooting/SKILL.md`, `game/data/des
 | E2 | Mobil: doku akışı, Metal VRS | oyun | yok | sonra |
 
 Önerilen sıra: 0.x → A1 → B → (A1 yetmezse A2) → C. D maddeleri forktan bağımsız, oyun tarafında ayrıca yürür.
+
+## Öncelik (5 Aralık 2026, sahip)
+
+Oyuncuların çoğu **Windows**'tan oynayacak; Mac'te çalışması yeterli. Mac'in soğuk ilk açılışı (0.1, 0.7) bu yüzden
+duraklatıldı; yapılanlar (aşağıda) kalıyor. Sıradaki işler Windows'a doğrudan yarayanlar: gerçek bir Windows PC'de
+ölçüm (ilk açılış dahil; D3D12'nin kendi pipeline önbelleği var), B (gölge basamakları), 0.6 (VRAM sıkıştırması),
+C (FSR 3.1 / DLSS).
+
+Mac ilk açılışında ne yapıldı, ne kaldı:
+- Yapıldı: araç/şablon commit uyuşmazlığı bulundu ve koruma eklendi (pişirilmiş 112 dosyanın hiçbiri eşleşmiyordu);
+  baker'ın geçersiz Metal kapsayıcısı oyunu çökertiyordu, düzeltildi (`451e9147ce`); Metal pipeline arşivi açıldı
+  (`fc463f84c4`; ikinci açılıştan itibaren pipeline'lar arşivden); oyun tarafında shader toplama aracı ve 119 malzeme,
+  `tools/export.sh` baker için pencereli dışa aktarıyor.
+- Kalan: toplanan malzemelerle pişirilmiş paketin soğuk ölçümü yapılmadı (yarıda bırakıldı). Ölçülen en iyi durum
+  hâlâ ~2 dk; oyunun malzeme shader'larının MSL 3.1 isteyen grupları için en düşük macOS 14 kararı; ilk açılış için
+  önceden derlenmiş Metal arşivi (0.7 2. adım).
 
 ## Durum: nerede duruyoruz
 
