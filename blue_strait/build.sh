@@ -90,6 +90,9 @@ install_template() { # kaynak hedef-adı
     mkdir -p "$dest"
     cp -f "$1" "$dest/$2"
     template_version > "$dest/version.txt"
+    # Shader baker'ın önbellek anahtarı motorun commit'ini içerir (GODOT_VERSION_HASH): başka commit'ten bir araçla
+    # dışa aktarılan paketin pişirilmiş shader'larının hiçbiri eşleşmez. Oyunun tools/export.sh'ı bunu karşılaştırır.
+    git -C "$ROOT" rev-parse HEAD > "$dest/$2.commit"
     echo "kuruldu: $dest/$2"
 }
 
