@@ -10,17 +10,17 @@ bütçesi, `.claude/skills/blue-strait-troubleshooting/SKILL.md`, `game/data/des
 
 | # | İş | Nerede | Merge riski | Durum |
 |---|---|---|---|---|
-| 0.1 | Shader Baker | oyun (`export_presets.cfg`, `tools/export.sh`) | yok | altyapı hazır (5 Ara), kapalı; Windows'ta ölçülecek |
+| 0.1 | Shader Baker | oyun (`export_presets.cfg`, `tools/export.sh`) | yok | **bitti (5 Ara)**: açık; Mac soğuk ilk açılış 112–138 sn → 18–35 sn; Windows PC'de ölçülecek |
 | 0.2 | Metal GPU zamanını yeniden ölç | oyun (`dyn_res`) | yok | **bitti (5 Ara)**: kod değişikliği gerekmedi |
 | 0.3 | Profiler şablonu | `build.sh` | yok | **bitti (5 Ara)**: `build.sh profile` |
 | 0.4 | PGO + CPU hedefi | `build.sh` | yok | bekliyor |
 | 0.5 | Güneşte contact shadows | oyun | yok | bekliyor |
-| 0.6 | 3B dokularda VRAM sıkıştırması | oyun (`.import`) | yok | bulundu (5 Ara): ~250 MB GPU belleği |
-| 0.7 | Metal pipeline önbelleği (MTLBinaryArchive) | motor | orta | 1. adım yapıldı (5 Ara); Mac ilk açılışı duraklatıldı |
+| 0.6 | 3B dokularda VRAM sıkıştırması | oyun (`.import`) | yok | **bitti (5 Ara)**: 56 doku BC7/ASTC, arena VRAM 1887 → 1759 MB |
+| 0.7 | Metal pipeline önbelleği (MTLBinaryArchive) | motor | orta | 1. adım **bitti (5 Ara)**, arşiv kaydı düzeltildi (`c94e24be15`); 2. adım sonra |
 | A1 | `precision=double` | `build.sh` + oyun | yok | **bitti (5 Ara)**: oyun ve oda sunucusu double motorda |
 | A2 | Kameraya göreli render | motor | orta | ertelendi: A1 kokpit ve gölgeyi çözdü |
-| B | Gölge basamaklarını kademeli güncelleme | motor | düşük | bekliyor |
-| C | Ölçekleyiciler: FSR 3.1, DLSS, MetalFX ara kare | motor | orta | bekliyor |
+| B | Gölge basamaklarını kademeli güncelleme | motor | düşük | **bitti (5 Ara)**: `7cbceeda66`, oyunda aralık 3 |
+| C | Ölçekleyiciler: FSR 3.1, DLSS, MetalFX ara kare | motor | orta | C1 FSR 3.1 **bitti (5 Ara)** (`20610ce93a`); C2 DLSS planlandı (RTX'li Windows PC gerekir) |
 | D1 | Fiziksel atmosfer (LUT) | oyun (`CompositorEffect`) | yok | bekliyor |
 | D2 | Bulutlarda zamansal yeniden kullanım | oyun (`CompositorEffect`) | yok | bekliyor |
 | D3 | `flight_core` GDExtension | oyun + `native/` | yok | sahibin kararı |
@@ -41,9 +41,13 @@ Mac ilk açılışında ne yapıldı, ne kaldı:
   baker'ın geçersiz Metal kapsayıcısı oyunu çökertiyordu, düzeltildi (`451e9147ce`); Metal pipeline arşivi açıldı
   (`fc463f84c4`; ikinci açılıştan itibaren pipeline'lar arşivden); oyun tarafında shader toplama aracı ve 119 malzeme,
   `tools/export.sh` baker için pencereli dışa aktarıyor.
-- Kalan: toplanan malzemelerle pişirilmiş paketin soğuk ölçümü yapılmadı (yarıda bırakıldı). Ölçülen en iyi durum
-  hâlâ ~2 dk; oyunun malzeme shader'larının MSL 3.1 isteyen grupları için en düşük macOS 14 kararı; ilk açılış için
-  önceden derlenmiş Metal arşivi (0.7 2. adım).
+- Sonra (5 Aralık 2026, akşam) bitirildi: toplanan malzemeler + baker + en düşük macOS 14 ile soğuk ilk açılış
+  (bütün önbellekler silinmiş) **112–138 sn → 18–35 sn** (`blue_strait/measure/first_launch.py --cold`). Baker'ın
+  önbellek anahtarı platform/sürücü/en düşük OS'u içermiyordu: Windows dışa aktarımı Mac'in sonuçlarını kullanıp
+  yalnız 79 grup pişiriyordu (`73947ca197`); şimdi 312 grup SPIR-V (63 MB). Metal arşivi hiç kaydedilmiyordu
+  (fragment'sız gölge boru hatları, `c94e24be15`); şimdi ikinci açılışta boru hatlarının tamamı arşivden.
+- Kalan: Mac'te ilk açılışın son birkaç saniyesi için önceden derlenmiş Metal arşivi (0.7 2. adım). Windows'ta ilk
+  açılış gerçek bir PC'de ölçülecek (pişirilmiş SPIR-V + Vulkan sürücüsünün kendi önbelleği).
 
 ## Durum: nerede duruyoruz
 
@@ -171,6 +175,9 @@ ait Metal derleme önbelleği (`$(getconf DARWIN_USER_CACHE_DIR)com.bluestrait.g
   Kahraman uçaklarda kalite gözle karşılaştırılır (hangar ve kovalama kamerası), gerekirse `compress/high_quality`
   (BPTC). `game:leaks` VRAM'i yazar, önce/sonra kıyaslanır. Mobil paket ETC2/ASTC ile ayrıca kontrol edilir.
 - **Bitti:** VRAM ölçümle düşmüş, görüntü farkı kabul edilebilir (sahip karar verir).
+- **Sonuç (5 Aralık 2026):** 56 doku (filo 38, kokpit 10, misafir 6, gemi 2) `compress/mode=2`,
+  `compress/high_quality=true` (BC7 / ASTC). Arena VRAM 1887 → 1759 MB; hangar ve kovalama kamerasında görüntü aynı.
+  Boğaz arazisi dokuları zaten sıkıştırmalıydı.
 
 ### 0.7 Metal pipeline önbelleği (MTLBinaryArchive) (5 Aralık 2026'da bulundu)
 - **Neden:** oyuncunun Mac'teki ilk açılışı ~2 dakika (38 sn'de menü, ~119 sn'de oynanabilir arena; 0.1 ölçümü),
@@ -327,6 +334,11 @@ Sahne: İLK IŞIK, katapultta bekleyen kokpit (gemi 40 km'de), `--cockpit=3d --f
 - **Risk:** düşük. Yerel, kapalıyken davranış aynı.
 - **Ölçüm:** VADİ 30 m ve CEPHE bot, `shadow_splits` 4. Hızlı dönüşte kayıtla gölge kayması kontrolü.
 - **Bitti:** görünür hata olmadan GPU süresinde ölçülmüş düşüş.
+- **Sonuç (5 Aralık 2026, `7cbceeda66`):** proje ayarı `rendering/lights_and_shadows/directional_shadow/
+  far_cascade_update_interval` (varsayılan 1 = eski davranış). Basamak 0 her karede; uzak basamaklar sırayla N karede
+  bir; kamera merkezi basamak yarıçapının %10'undan fazla kayarsa ya da ışık dönerse o basamak hemen güncellenir.
+  Oyunda 3: çizim çağrısı 1814 → 1592, kare p50 ~0,4 ms iyi; hızlı uçuşta aralık 1'e göre PSNR medyan 42,5 dB,
+  en kötü 37 dB (gözle fark yok).
 - **Sonraki adım (gerekirse):** dinamik ve statik gölge düşürenleri ayırmak (arazi, şehir ve ağaç uzak basamağa bir
   kez, jetler her karede üstüne). Kamera hızlı ilerlediği için kaydırmalı (clipmap tarzı) güncelleme gerekir.
   Karmaşıklığı yüksek, B'nin ölçümünden sonra karar verilir.
@@ -346,6 +358,33 @@ Sahne: İLK IŞIK, katapultta bekleyen kokpit (gemi 40 km'de), `--cockpit=3d --f
 - **Risk:** orta. Yeni dosyalar ağırlıkta ama `RenderSceneBuffersRD` ve ayar seçimine dokunuluyor.
 - **Bitti:** her biri için %50/%67 ölçekte kare süresi, kayıtla görüntü karşılaştırması (ince kablolar, jet kenarları,
   bulut kenarı, HUD altı).
+
+### C1 sonucu: FSR 3.1 (5 Aralık 2026, `20610ce93a`)
+- Ayrı seçenek yerine FSR 2.2'nin **yerine** geçti (FSR2 ve FSR3 kütüphaneleri aynı sembol adlarını kullanıyor, ikisi
+  birlikte bağlanamıyor). Oyunda "fsr2" seçeneği ve `SCALING_3D_MODE_FSR2` artık FSR 3.1.4 çalıştırıyor; oyun kodu
+  değişmedi. Kaynak: `thirdparty/amd-fsr3` (FidelityFX SDK 1.1.4, MIT), arka uç `effects/fsr3.cpp`.
+- Ölçüm (M4 Pro, 1920×1080, ölçek 0,67, deterministik sahne, 600 kare): ölçekleyicinin GPU payı FSR 3.1 ~1,4 ms,
+  FSR 2.2 ~1,4 ms (tekrarlar arası ±0,4 ms). 2× süper örneklemeli referansa PSNR: **FSR 3.1 34,69 dB**, FSR 2.2
+  34,31 dB, FSR 1 33,34 dB. Metal ve Vulkan'da (MoltenVK) aynı. Oyunda CEPHE sahnesi temiz (gök, alev, arazi).
+- Yan düzeltme: Godot `frameTimeDelta`'ya saniye veriyordu, FidelityFX milisaniye bekliyor (FSR'nin luma uyumu
+  1000 kat yavaştı); artık milisaniye.
+- Kalan: Windows'ta (Vulkan ve D3D12) gerçek bir PC'de görüntü ve süre; D3D12 yolu Mac'te denenemiyor.
+
+### C2 planı: DLSS (Windows, NVIDIA RTX)
+- **Ne gerekiyor:** NVIDIA DLSS Super Resolution SDK'sı (NGX, `nvsdk_ngx_*`; ya da Streamline). Lisans ücretsiz
+  ama koşullu: dağıtımda NVIDIA'nın DLL'i (`nvngx_dlss.dll`) paketle gelir, atıf ve NVIDIA'ya bildirim istenir;
+  entegrasyondan önce sahip okur ve kabul eder (SDK'yı indirmek bir lisans kabulü).
+- **Motorda kanca var:** `RenderingDevice::driver_callback_add` (`servers/rendering/rendering_device.h:324`) graf
+  içinde ham sürücü komut tamponuna erişip kaynakları doğru durumda veriyor. DLSS çağrısı buradan yapılır:
+  Vulkan'da `NVSDK_NGX_VULKAN_EvaluateFeature`, D3D12'de `NVSDK_NGX_D3D12_EvaluateFeature`. Girdiler FSR ile aynı:
+  renk, derinlik, hareket vektörü (render çözünürlüğünde), jitter, exposure, çıktı.
+- **Adımlar:** (1) `effects/dlss.{h,cpp}`: `FSR3Effect` biçiminde `create_context` / `upscale`; NGX başlatma
+  sürücü başına (Vulkan için gerekli instance/device eklentileri `NVSDK_NGX_VULKAN_RequiredExtensions` ile
+  sürücünün eklenti listesine). (2) Yeni ölçekleme modu (`SCALING_3D_MODE_DLSS`), desteklenmiyorsa FSR 3.1'e düşer.
+  (3) Oyunda Ayarlar → Ölçekleyici'ye "DLSS" (yalnız NVIDIA RTX'te görünür). (4) `build.sh windows` SDK'yı
+  depodan değil masaüstündeki zip'ten alır (Steamworks gibi), DLL pakete kopyalanır.
+- **Test:** Mac'te derlenip denenemez. RTX'li bir Windows PC'de: görüntü (ghosting, ince kablolar), %50/%67 süre,
+  RTX olmayan kartta FSR'ye düşme.
 
 ---
 
