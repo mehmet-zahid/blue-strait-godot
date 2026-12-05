@@ -1,0 +1,42 @@
+diff -ruN a/src/shared/ffx_assert.cpp b/src/shared/ffx_assert.cpp
+--- a/src/shared/ffx_assert.cpp	2026-12-05 20:42:16
++++ b/src/shared/ffx_assert.cpp	2026-12-05 20:42:16
+@@ -23,7 +23,7 @@
+ #include <FidelityFX/host/ffx_assert.h>
+ #include <stdlib.h>  // for malloc()
+ 
+-#ifdef _WIN32
++#ifdef _MSC_VER // Godot: MinGW lacks the _s functions; it takes the portable path
+ #ifndef WIN32_LEAN_AND_MEAN
+ #define WIN32_LEAN_AND_MEAN
+ #endif
+@@ -48,7 +48,7 @@
+         return true;
+     }
+ 
+-#ifdef _WIN32
++#ifdef _MSC_VER // Godot: MinGW lacks the _s functions; it takes the portable path
+     // form the final assertion string and output to the TTY.
+     const size_t bufferSize = snprintf(NULL, 0, "%s(%d): ASSERTION FAILED. %s\n", file, line, message ? message : condition) + 1;
+     char*        tempBuf    = (char*)malloc(bufferSize);
+diff -ruN a/src/shared/ffx_message.cpp b/src/shared/ffx_message.cpp
+--- a/src/shared/ffx_message.cpp	2026-12-05 20:42:16
++++ b/src/shared/ffx_message.cpp	2026-12-05 20:42:16
+@@ -23,7 +23,7 @@
+ #include <FidelityFX/host/ffx_message.h>
+ #include <FidelityFX/host/ffx_util.h> // Godot (blue_strait): FFX_UNUSED
+ 
+-#ifdef _WIN32
++#ifdef _MSC_VER // Godot: MinGW lacks the _s functions; it takes the portable path
+ #ifndef WIN32_LEAN_AND_MEAN
+ #define WIN32_LEAN_AND_MEAN
+ #endif
+@@ -43,7 +43,7 @@
+ 
+ void ffxPrintMessage(uint32_t type, const wchar_t* message)
+ {
+-#ifdef _WIN32
++#ifdef _MSC_VER // Godot: MinGW lacks the _s functions; it takes the portable path
+     if (!s_messageCallback) {
+         // Format the message string
+         wchar_t buffer[512];

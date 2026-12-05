@@ -23,7 +23,7 @@
 #include <FidelityFX/host/ffx_message.h>
 #include <FidelityFX/host/ffx_util.h> // Godot (blue_strait): FFX_UNUSED
 
-#ifdef _WIN32
+#ifdef _MSC_VER // Godot: MinGW lacks the _s functions; it takes the portable path
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -43,7 +43,7 @@ void ffxSetPrintMessageCallback(ffxMessageCallback callback, uint32_t debugLevel
 
 void ffxPrintMessage(uint32_t type, const wchar_t* message)
 {
-#ifdef _WIN32
+#ifdef _MSC_VER // Godot: MinGW lacks the _s functions; it takes the portable path
     if (!s_messageCallback) {
         // Format the message string
         wchar_t buffer[512];

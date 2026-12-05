@@ -49,6 +49,7 @@ Patches:
 - `0001-godot-build-and-options.patch` (non-MSVC build, relative includes, Godot's reprojection matrix and
   reactive mask clamp / derived motion vector options as in amd-fsr2, samplers in set 0 and resources in
   set 1, luma history storage format)
+- `0002-mingw-build.patch` (MinGW takes the portable message/assert path: no `swprintf_s`)
 
 ## amd-fsr2
 

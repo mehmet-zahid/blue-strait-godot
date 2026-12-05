@@ -23,7 +23,7 @@
 #include <FidelityFX/host/ffx_assert.h>
 #include <stdlib.h>  // for malloc()
 
-#ifdef _WIN32
+#ifdef _MSC_VER // Godot: MinGW lacks the _s functions; it takes the portable path
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -48,7 +48,7 @@ bool ffxAssertReport(const char* file, int32_t line, const char* condition, cons
         return true;
     }
 
-#ifdef _WIN32
+#ifdef _MSC_VER // Godot: MinGW lacks the _s functions; it takes the portable path
     // form the final assertion string and output to the TTY.
     const size_t bufferSize = snprintf(NULL, 0, "%s(%d): ASSERTION FAILED. %s\n", file, line, message ? message : condition) + 1;
     char*        tempBuf    = (char*)malloc(bufferSize);
