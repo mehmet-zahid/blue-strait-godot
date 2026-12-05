@@ -1,0 +1,223 @@
+# Blue Strait motoru — yol haritası
+
+4 Aralık 2026. Taban: `blue-strait` dalı, upstream 4.8-rc (`8bcb7986fa`).
+
+Bu belge forkta neyi, hangi sırayla ve neden yapacağımızı söyler. Her madde oyunun kendi ölçümlerine ya da motor
+kodunda gösterilebilen bir eksiğe dayanır. Ölçüm kaynakları oyun deposunda: `docs/ARCHITECTURE.md` → Performans
+bütçesi, `.claude/skills/blue-strait-troubleshooting/SKILL.md`, `game/data/desktop.json`.
+
+## Durum özeti
+
+| # | İş | Nerede | Merge riski | Durum |
+|---|---|---|---|---|
+| 0.1 | Shader Baker | oyun (`export_presets.cfg`) | yok | bekliyor |
+| 0.2 | Metal GPU zamanını yeniden ölç | oyun (`dyn_res`) | yok | bekliyor |
+| 0.3 | Profiler şablonu | `build.sh` | yok | bekliyor |
+| 0.4 | PGO + CPU hedefi | `build.sh` | yok | bekliyor |
+| 0.5 | Güneşte contact shadows | oyun | yok | bekliyor |
+| A1 | `precision=double` deneme derlemesi | `build.sh` | yok | bekliyor |
+| A2 | Kameraya göreli render | motor | orta | A1'e bağlı |
+| B | Gölge basamaklarını kademeli güncelleme | motor | düşük | bekliyor |
+| C | Ölçekleyiciler: FSR 3.1, DLSS, MetalFX ara kare | motor | orta | bekliyor |
+| D1 | Fiziksel atmosfer (LUT) | oyun (`CompositorEffect`) | yok | bekliyor |
+| D2 | Bulutlarda zamansal yeniden kullanım | oyun (`CompositorEffect`) | yok | bekliyor |
+| D3 | `flight_core` GDExtension | oyun + `native/` | yok | sahibin kararı |
+| E1 | Oda sunucusu için `build_profile` | `build.sh` | yok | sonra |
+| E2 | Mobil: doku akışı, Metal VRS | oyun | yok | sonra |
+
+Önerilen sıra: 0.x → A1 → B → (A1 yetmezse A2) → C. D maddeleri forktan bağımsız, oyun tarafında ayrıca yürür.
+
+## Durum: nerede duruyoruz
+
+- M4 Pro, YÜKSEK, 1600×900: kare ~5 ms, **GPU'ya bağlı**. Render CPU ~0,6–0,7 ms, ~900 çizim çağrısı, ~0,9 M üçgen.
+  Maliyet dolguda (fragment).
+- Ana iş parçacığı: script ~1,9 ms, fizik tiki ~2 ms (sim adımı ~1,3 + botlar ~0,6). M4 Pro'da sorun değil, zayıf
+  Windows dizüstülerde darboğaz olur.
+- Sahibin MacBook'unda 15–30 fps görüldü: düşük uçta asıl kaldıraç ölçekleme ve GPU maliyeti.
+- 40 km'de float32 hassasiyeti görünür hata veriyor: kokpit titremesi (shader hilesiyle çözüldü), gölge adımları
+  (çözülmedi), motion vector düzeltmesi (ikinci hile).
+- Denenip ölçümle geri alınanlar: occlusion culling (arazi occluder'ı +0,15–0,2 ms render CPU, kazanç yok).
+
+## Yapmayacaklarımız (ve neden)
+
+| İş | Neden değil |
+|---|---|
+| Nanite benzeri sanal geometri, meshlet | Darboğaz üçgen değil piksel. 0,9 M üçgen az. |
+| Lumen, SDFGI, VoxelGI | Açık gökyüzü altında uçuyoruz. Arazi AO'su ve gök görünürlüğü zaten pişiriliyor. |
+| Occlusion culling, GPU güdümlü çizim | Ölçüldü, kazanç yok. Render CPU zaten 0,6 ms. Kapalı bir şehir haritası gelirse yeniden ölç. |
+| Async compute | `RenderingDeviceGraph` tek kuyrukla çalışıyor. Değişiklik derin ve upstream'in en çok değişen yerinde. Upstream'i bekle. |
+| Metal 4 sürücüsü | Upstream yer ayırmış (`drivers/metal/rendering_device_driver_metal.h:57`, `MTL4` yalnız bildirilmiş). Upstream'i bekle. |
+
+## Çalışma kuralları
+
+- Her madde önce ve sonra ölçülür: oyunda `dev/render_bench.gd` (üç tekrarın en iyi p50'si, p95/p99), aynı sahne
+  komutlarıyla (CEPHE bot, ÇÖL ve VADİ sabit kameraları). Sayılar commit mesajına yazılır.
+- Görüntü değişiklikleri `--write-movie` kaydıyla gözle ve gerektiğinde faz korelasyonuyla (kokpit titremesi
+  ölçümü) doğrulanır. İki renderer da kontrol edilir (Forward+ ve `gl_compatibility`).
+- Motor değişikliği oyuna girmeden önce: `bun run game:test`, `bun run game:leaks`, macOS dışa aktarımı.
+- Motor koduna küçük ve yerel dokunulur. Fork gerektirmeyen iş (`CompositorEffect`, proje ayarı, derleme bayrağı)
+  forka girmez.
+
+---
+
+## 0. Merge maliyeti sıfır olanlar
+
+### 0.1 Shader Baker
+- **Neden:** `desktop.json` → `dynamic_resolution.warm_s` sahnenin ilk 3 saniyesini "gölgelendirici derleme"
+  yüzünden saymıyor. Shader derleme takılması oyuncuya görünüyor. `export_presets.cfg`'de hiçbir preset'te
+  `shader_baker/enabled` yok (varsayılan kapalı, `editor/export/editor_export_platform_pc.cpp:72`).
+- **Yapılacak:** macOS ve Windows preset'lerinde `shader_baker/enabled=true`. D3D12 (DXIL) pişirmenin Mac'te çalışıp
+  çalışmadığını doğrula. Çalışmıyorsa Windows'ta yalnız Vulkan pişir ya da o preset'i Windows'ta dışa aktar.
+- **Ölçüm:** ilk 5 saniyenin kare süresi grafiği (p99, en uzun kare), önce ve sonra. Dışa aktarma süresi ve paket
+  boyutundaki artış.
+- **Bitti:** ilk açılışta ve yeni bir sahne yüklenirken 50 ms'yi aşan kare yok. `warm_s` düşürülebilir.
+
+### 0.2 Metal'de GPU zamanı
+- **Neden:** `dyn_res` Metal'de GPU süresi alamadığı için duvar saati sezgisiyle karar veriyor. O ölçüm 4.7.2'deydi.
+  4.8'in Metal 3 sürücüsü zaman damgalarını `supportsCounterSampling(AtStageBoundary)` ile uyguluyor
+  (`drivers/metal/rendering_device_driver_metal3.cpp:96`, `:318`).
+- **Yapılacak:** forkun motoruyla `RenderingServer.viewport_get_measured_render_time_gpu` ve
+  `RenderingDevice.get_captured_timestamp_gpu_time` değerlerini oku. Sıfırdan farklıysa `dyn_res.gd`'de Metal için
+  de GPU yolunu aç.
+- **Bitti:** Mac'te dinamik çözünürlük Vulkan ve D3D12'deki gibi GPU süresine oranla karar veriyor.
+
+### 0.3 Profiler şablonu
+- **Neden:** hangi geçişin (gölge, bulut, arazi, SMAA, ölçekleyici) ne kadar sürdüğünü görmeden B, C ve D
+  maddelerinin hedefi seçilemez.
+- **Yapılacak:** `build.sh profile` hedefi: `template_release` + `profiler=instruments` (Xcode Instruments'ın
+  Points of Interest'ı) ve isteğe bağlı `profiler=tracy`. Normal şablonlardan ayrı bir klasöre kurulur.
+- **Bitti:** CEPHE bot sahnesinin Instruments'ta geçiş geçiş GPU ve CPU dökümü alınabiliyor. Döküm bu belgeye eklenir.
+
+### 0.4 PGO ve CPU hedefi
+- **Neden:** script + fizik ≈ 4 ms. GDScript VM'in büyük dispatch döngüsü profil güdümlü derlemeden çok yararlanır
+  (beklenti %5–15 CPU). Yalnız derleme bayrağı, motor koduna dokunmaz.
+- **Yapılacak:**
+  1. `-fprofile-generate` (clang, macOS arm64) ile şablon, sabit tohumlu bot maçı (`--fixed-fps 60`, CEPHE + arena)
+     ile profil topla, `-fprofile-use` ile yeniden derle. Windows'ta MinGW-GCC için aynısı.
+  2. arm64 diliminde `-mcpu=apple-m1` (bütün Apple Silicon Mac'lerde güvenli).
+  3. Windows x86_64: `x86-64-v2` güvenli. `v3` (AVX2) ancak ölçülebilir kazanç varsa ve Steam donanım anketine
+     bakılarak.
+- **Ölçüm:** `dev/sim_bench.gd` ve `render_bench`'in `script` / `physics` sütunları. `SIM_HASH` parmak izi
+  değişmemeli (determinizm).
+- **Bitti:** CPU tarafında ölçülmüş kazanç ve parmak izi aynı. Profil toplama `build.sh`'a otomatik bağlı.
+
+### 0.5 Güneşte contact shadows
+- **Neden:** 4.8 ışık başına ekran uzayı contact shadows getirdi (`servers/rendering/rendering_server.h:328`,
+  `light_set_allow_contact_shadows`). Yakın planda jet panelleri, kokpit ve hangar ayrıntısı ucuza artar.
+- **Yapılacak:** güneş ışığında aç, `desktop.json`'a ön ayar anahtarı olarak ekle (YÜKSEK ve ULTRA).
+- **Bitti:** maliyet ölçülmüş, görüntü karşılaştırması yapılmış.
+
+---
+
+## A. Büyük dünya hassasiyeti
+
+### A1. `precision=double` deneme derlemesi
+- **Neden:** 40 km'de float32 4 mm adımla ilerliyor. Kokpit ±4 px titriyordu ve `cockpit_seat.gdshaderinc` hilesiyle
+  çözüldü. Gölgeler hâlâ adım atıyor. Motion vector için `prev_seat_eye` hilesi gerekti. Haritalar büyüdükçe bu
+  sınıf hata çoğalacak.
+- **Motorda hazır olan:** `SConstruct:192` `precision=double`. CPU'daki bütün `Vector3`/`Transform3D` double olur.
+  Forward+ vertex konumunu GPU'da emüle edilmiş double ile hesaplar (`two_sum` / `double_add_vec3`,
+  `servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered.glsl:188`).
+- **Bilinen sınırlar:**
+  - Shader dünya koordinatı, `MODEL_MATRIX` ya da `SKIP_TRANSFORM` kullanırsa emülasyon devre dışı kalır
+    (`scene_forward_clustered.glsl:337`). Arazi, deniz, bulut ve world-space shader'larımızın çoğu bunlardan.
+  - Gölge matrisleri emülasyondan geçmez.
+  - GDExtension'lar aynı hassasiyetle derlenmeli: GodotSteam'i godot-cpp ile `precision=double` olarak kendimiz
+    derleriz.
+- **Yapılacak:** `build.sh`'a `--double` seçeneği. Oyunu double motorla aç, testleri koş, sonra:
+  1. Kokpit hilesini geçici olarak kapatıp titremeyi faz korelasyonuyla ölç (önce 2,63 px rms).
+  2. Gölge adımını 40 km'de kayıtla ölç.
+  3. Kare süresi ve bellek farkı.
+- **Karar:** kokpit hilesiz titremiyorsa ve maliyet ihmal edilebilirse double kalıcı olur. Gölge ve world-space
+  shader'lar sorun çıkarırsa A2'ye geçilir.
+
+### A2. Kameraya göreli render
+- **Ne:** UE5'in "translated world space" yaklaşımı. Instance transform'ları ve ışık matrisleri GPU'ya gitmeden önce
+  CPU'da (double) kameranın konumundan çıkarılır. View matrisinde yalnız dönüş kalır. Shader'lara yeni bir yerleşik
+  `CAMERA_ORIGIN` verilir. Dünya koordinatı gereken shader `vertex + CAMERA_ORIGIN` ile alır ve hassasiyet kaybını
+  yalnız orada, bilerek yaşar.
+- **Dokunulacak yerler:** `render_forward_clustered.cpp` (instance verisi ve sahne UBO'su),
+  `scene_forward_clustered.glsl` ve `_inc`, `light_storage` (gölge matrisleri), motion vector'ün önceki kare verisi,
+  `shader_compiler` / `shader_types` (`CAMERA_ORIGIN`).
+- **Kazanç:** kokpit ve motion vector hileleri silinir. Gölge adımı kökten çözülür. Harita boyutuna üst sınır kalmaz.
+- **Risk:** orta. Upstream'in sık değişen dosyaları. Değişiklik tek bir proje ayarının arkasında tutulur
+  (`rendering/blue_strait/camera_relative`), kapalıyken davranış upstream'le birebir aynı olur.
+- **Bitti:** 40 km'de kokpit ve gölge titremesi ölçüm gürültüsü düzeyinde, hileler silinmiş, `game:test` ve
+  `game:leaks` temiz.
+
+---
+
+## B. Gölge basamaklarını kademeli güncelleme
+- **Neden:** yönlü ışığın bütün basamakları her karede yeniden kuruluyor, ayıklanıyor ve çiziliyor
+  (`servers/rendering/renderer_scene_cull.cpp:2178` `_light_instance_setup_directional_shadow`, `:3268`). Önbellek
+  ya da sıralı güncelleme yok. Bitki gölgesi tek başına ~1,1 ms (VADİ 30 m nehir ormanı).
+- **Ne:** yakın basamak (0) her karede, uzak basamaklar sırayla 2–4 karede bir güncellenir. Güncellenmeyen basamak
+  önceki karenin matrisi ve doku içeriğiyle kullanılır (matris ışığın atlas verisinde saklanır). Güneş ya da kamera
+  bir eşiğin üstünde dönerse hepsi o karede güncellenir.
+- **Dokunulacak yerler:** `renderer_scene_cull.cpp` (basamak kurulumu ve ayıklama), `light_storage` (basamak başına
+  son matris), `render_forward_clustered.cpp` (gölge geçişini atlama). Ayar: ışık başına aralık.
+- **Risk:** düşük. Yerel, kapalıyken davranış aynı.
+- **Ölçüm:** VADİ 30 m ve CEPHE bot, `shadow_splits` 4. Hızlı dönüşte kayıtla gölge kayması kontrolü.
+- **Bitti:** görünür hata olmadan GPU süresinde ölçülmüş düşüş.
+- **Sonraki adım (gerekirse):** dinamik ve statik gölge düşürenleri ayırmak (arazi, şehir ve ağaç uzak basamağa bir
+  kez, jetler her karede üstüne). Kamera hızlı ilerlediği için kaydırmalı (clipmap tarzı) güncelleme gerekir.
+  Karmaşıklığı yüksek, B'nin ölçümünden sonra karar verilir.
+
+---
+
+## C. Ölçekleyiciler
+- **Bugün:** FSR 1, FSR 2.2 (`servers/rendering/renderer_rd/effects/fsr2.cpp`), MetalFX zamansal ölçekleyici
+  (`metal_fx.cpp`), TAA. Ölçümünüze göre FSR 2 ve MetalFX tam çözünürlükte hız değil kalite aracı (+0,47 / +0,81 ms).
+  Düşük uçta kaldıraç %50–67 ölçekle çizmek.
+- **C1. FSR 3.1'in ölçekleyicisi (MIT):** FSR 2.2'den daha az titreme ve ghosting. `fsr2.cpp`'nin yanında yeni bir
+  efekt olarak eklenir, ayar menüsünde ayrı seçenek. Çerçeve üretimi ayrı karar (gecikme).
+- **C2. DLSS (Windows, NVIDIA):** Steam oyuncularının çoğu NVIDIA kullanıyor. Streamline SDK'sı D3D12 ve Vulkan
+  sürücülerine bağlanır. Lisans koşulları (dağıtım ve atıf) entegrasyondan önce okunur.
+- **C3. MetalFX ara kare (macOS 26+):** sahibin MacBook'undaki 15–30 fps için en doğrudan cevap. Savaş oyununda gecikme
+  maliyeti ölçülür. Yalnız ayar olarak sunulur, varsayılan kapalı.
+- **Risk:** orta. Yeni dosyalar ağırlıkta ama `RenderSceneBuffersRD` ve ayar seçimine dokunuluyor.
+- **Bitti:** her biri için %50/%67 ölçekte kare süresi, kayıtla görüntü karşılaştırması (ince kablolar, jet kenarları,
+  bulut kenarı, HUD altı).
+
+---
+
+## D. Fork gerektirmeyen görüntü işleri (oyun tarafı)
+
+Bunlar `CompositorEffect` ve compute shader ile oyunda yapılır. Forkun merge yüzeyini büyütmez. Motor tarafında bir
+eksik çıkarsa (ör. saydam nesnelere aerial perspective uygulamak) yalnız o eksik forka girer.
+
+### D1. Fiziksel atmosfer
+- **Neden:** 0–15 km irtifada uçan bir oyunda görüntünün yarısı gök ve hava perspektifi. Motorun "fog aerial
+  perspective"i yalnız gök ışınımını mesafeye göre örnekliyor (`servers/rendering/renderer_rd/environment/sky.cpp:1046`).
+  İrtifayla değişen saçılma yok.
+- **Ne:** Hillaire 2020: transmittance, multi-scatter ve sky-view LUT'ları + aerial perspective froxel hacmi. LUT'lar
+  compute ile güneş ya da irtifa değişince hesaplanır. Gök shader'ı (`world/sky/sky.gdshader`) sky-view LUT'unu
+  okur. Opak sahneye derinlikten aerial perspective uygulanır.
+- **Bitti:** şafak, öğle ve akşam `atmospheres.json` ön ayarları LUT tabanlı ve irtifa geçişi doğal. Maliyet ölçülmüş.
+
+### D2. Bulutlarda zamansal yeniden kullanım
+- **Neden:** bulutlar canvas shader'ında ışın yürütüyor (`world/clouds/clouds_march.gdshader`, YÜKSEK 64, ULTRA 128
+  adım, yarım çözünürlük).
+- **Ne:** compute'a taşı, her karede 4×4 bloğun bir pikselini yürüt, kalanını motion vector ile önceki kareden
+  yeniden yansıt (Horizon ve UE yaklaşımı). Aynı bütçeyle çok daha fazla adım ve ışık örneği.
+- **Bitti:** aynı ya da daha düşük GPU süresinde gözle daha iyi bulut, hızlı dönüşte ghosting kabul edilebilir.
+
+### D3. `flight_core` GDExtension
+- `native/flight_core` GDScript simden ~100 kat hızlı ve C ABI'si hazır. Oyunun ona geçmesi sahibin kararı. Geçerse
+  fizik tikinin ~2 ms'sinin çoğu gider. A1 kalıcı olursa GDExtension double derlenir.
+
+---
+
+## E. Sonra
+
+- **E1. Oda sunucusu:** `build_profile` ile kullanılmayan sınıfları (render, ses, editör dışı düğümler) atan arm64
+  sunucu ikilisi. Daha az bellek ve daha hızlı açılış. Önce sunucunun bugünkü RSS'i ve açılış süresi ölçülür.
+- **E2. Mobil:** 4.8'in `modules/texture_streaming` modülü (hangar 4K taramaları için VRAM) ve Metal VRS
+  (rasterization rate map, `drivers/metal/rendering_device_driver_metal.cpp:439`) ile kenarlarda düşük gölgelendirme
+  hızı. Gerçek cihaz ölçümüyle karar verilir.
+
+## Upstream'i izle
+
+Bunlar gelince yeniden değerlendirilir: Metal 4 sürücüsü, async compute, `RenderingDeviceGraph` değişiklikleri,
+shader baker iyileştirmeleri, kameraya göreli render ya da large world coordinates önerileri. A2 ve C gibi maddeler
+upstream'de benzeri çıkarsa bizimki bırakılıp onunki alınır.

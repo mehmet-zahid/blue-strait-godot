@@ -14,6 +14,8 @@ düzenli olarak içeri alınır.
 Başlangıç noktası: upstream master, 2 Aralık 2026 (`8bcb7986fa`), sürüm **4.8-rc** (4.8-rc1 + sonrası düzeltmeler).
 4.8 stable çıkınca `sync_upstream.sh` ile alınır; upstream `4.8` dalını açarsa `sync_upstream.sh upstream/4.8`.
 
+Ne yapacağımız ve hangi sırayla: [ROADMAP.md](ROADMAP.md).
+
 ## Kurallar
 
 - **Godot'nun deposuna hiçbir şey gönderilmez** (issue, PR, yorum). Godot'nun 2026 katkı politikası yapay zekâ
