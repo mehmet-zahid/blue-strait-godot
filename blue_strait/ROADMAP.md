@@ -10,12 +10,13 @@ bütçesi, `.claude/skills/blue-strait-troubleshooting/SKILL.md`, `game/data/des
 
 | # | İş | Nerede | Merge riski | Durum |
 |---|---|---|---|---|
-| 0.1 | Shader Baker | oyun (`export_presets.cfg`, `tools/export.sh`) | yok | ölçüldü (5 Ara): Metal için Metal Toolchain gerekiyor |
+| 0.1 | Shader Baker | oyun (`export_presets.cfg`, `tools/export.sh`) | yok | ölçüldü (5 Ara): ilk açılışa etkisi yok, kapalı; asıl çare 0.7 |
 | 0.2 | Metal GPU zamanını yeniden ölç | oyun (`dyn_res`) | yok | **bitti (5 Ara)**: kod değişikliği gerekmedi |
 | 0.3 | Profiler şablonu | `build.sh` | yok | **bitti (5 Ara)**: `build.sh profile` |
 | 0.4 | PGO + CPU hedefi | `build.sh` | yok | bekliyor |
 | 0.5 | Güneşte contact shadows | oyun | yok | bekliyor |
 | 0.6 | 3B dokularda VRAM sıkıştırması | oyun (`.import`) | yok | bulundu (5 Ara): ~250 MB GPU belleği |
+| 0.7 | Metal pipeline önbelleği (MTLBinaryArchive) | motor | orta | bulundu (5 Ara): ilk açılışta ~2 dk bekleme |
 | A1 | `precision=double` | `build.sh` + oyun | yok | **bitti (5 Ara)**: oyun ve oda sunucusu double motorda |
 | A2 | Kameraya göreli render | motor | orta | ertelendi: A1 kokpit ve gölgeyi çözdü |
 | B | Gölge basamaklarını kademeli güncelleme | motor | düşük | bekliyor |
@@ -91,11 +92,19 @@ ait Metal derleme önbelleği (`$(getconf DARWIN_USER_CACHE_DIR)com.bluestrait.g
   (`editor/export/shader_baker/shader_baker_export_plugin.cpp`). Oyunun `tools/export.sh`'ı `--headless` dışa aktarıyor.
   Pencereli dışa aktarma 94 → 414 sn sürdü, paket +16 MB.
 - **Mac'te `.metallib` için Metal Toolchain gerekiyor:** Xcode 27'de ayrı bileşen
-  (`xcodebuild -downloadComponent MetalToolchain`); yokken "Metal shader baking limited to SPIR-V" uyarısı verip yalnız
-  SPIR-V pişiriyor. Sıradaki adım: toolchain kurulup `.metallib` pişirilmiş paket aynı yöntemle ölçülür.
+  (`xcodebuild -downloadComponent MetalToolchain`, 839 MB; 5 Aralık'ta kuruldu); yokken "Metal shader baking limited to
+  SPIR-V" uyarısı verip yalnız SPIR-V pişiriyor.
+- **`.metallib` pişirmek de çözmüyor (5 Aralık 2026):** aynı worktree'den pencereli dışa aktarılan iki paket, soğuk:
+  baker kapalı 52 / 40 sn menü, 138 / 118 sn oynanabilir; `.metallib` pişirilmiş 56 / 40 sn menü, 135 / 124 sn
+  oynanabilir. Fark koşular arası oynamanın içinde. Pişirilmiş paket +23 MB, dışa aktarma 96 → 130 sn.
+- **Zaman nereye gidiyor (profil aracı, `xctrace --attach`, soğuk):** donma boyunca sürecin bütün iş parçacıkları
+  boşta (ana iş parçacığı 0 ms örnek): Godot pipeline oluşturmayı eşzamanlı bekliyor, iş macOS'un ayrı süreci
+  `MTLCompilerService`'te (GPU'ya özgü son derleme). Godot'nun Metal sürücüsünün kendi işaretleri: 334
+  `render_pipeline_create` (ortalama 2,3 sn), 2.207 `shader_compile`. `.metallib` yalnız derleyicinin ön yüzünü atlatır;
+  GPU koduna çevirme pipeline oluşturulurken yine yapılır. Asıl çare 0.7.
 - **Yan bulgu:** pencereli editör dokuların "detect 3D" algılamasını tetikledi (bkz. 0.6). Baker için pencereli
   dışa aktarma gerekiyorsa önce 0.6'ya karar verilmeli, yoksa her dışa aktarma `.import` dosyalarını değiştirir.
-- Ayar şimdilik kapalı: `.metallib` olmadan 5 dakikalık dışa aktarmaya karşılık ~3 sn.
+- Ayar kapalı kalıyor: ölçülebilir kazanç yok. 0.7'den sonra yeniden ölçülür (arşiv `.metallib`'den beslenir).
 - Bu bir motor değişikliği gerektirmeyebilir; gerekirse oyun tarafında ilk açılışta yükleme ekranı arkasında pipeline
   ısıtma da düşünülür (oyuncu donuk pencere yerine ilerleyen bir çubuk görür).
 
@@ -146,6 +155,25 @@ ait Metal derleme önbelleği (`$(getconf DARWIN_USER_CACHE_DIR)com.bluestrait.g
   Kahraman uçaklarda kalite gözle karşılaştırılır (hangar ve kovalama kamerası), gerekirse `compress/high_quality`
   (BPTC). `game:leaks` VRAM'i yazar, önce/sonra kıyaslanır. Mobil paket ETC2/ASTC ile ayrıca kontrol edilir.
 - **Bitti:** VRAM ölçümle düşmüş, görüntü farkı kabul edilebilir (sahip karar verir).
+
+### 0.7 Metal pipeline önbelleği (MTLBinaryArchive) (5 Aralık 2026'da bulundu)
+- **Neden:** oyuncunun Mac'teki ilk açılışı ~2 dakika (38 sn'de menü, ~119 sn'de oynanabilir arena; 0.1 ölçümü),
+  çoğu donuk pencere. Zaman Apple'ın Metal derleyicisinde pipeline başına GPU koduna çevirmede geçiyor ve Godot bunu
+  ana iş parçacığında bekliyor. Steam'de "çöktü" sanılıp iade sebebi olur.
+- **Motorda durum:** Godot'nun Metal sürücüsünde `MTLBinaryArchive` tesisatı var ama kapalı:
+  `RenderingDeviceDriverMetal::pipeline_cache_create` doğrudan `false` döndürüyor ("metal-cpp'ye geçince yeniden
+  açılacak", `drivers/metal/rendering_device_driver_metal.cpp:1640`); pipeline oluştururken arşivi kullanan kod yerinde
+  (`:2255`, `:2347`).
+- **Yapılacak, iki adım:**
+  1. Arşivi metal-cpp ile aç (`newBinaryArchive`, `addRenderPipelineFunctions`, `serializeToURL`): ikinci ve sonraki
+     açılışlar ve yeni sahneler arşivden gelir. macOS'un kendi önbelleği bunun bir kısmını zaten yapıyor; kazanç ölçülür.
+  2. İlk açılış için: oyunu bir kez gezip pipeline listesini topla (harvest), Apple'ın çevrimdışı araçlarıyla
+     (`metal-tt` + pipeline betiği) desteklenen GPU aileleri (Apple Silicon nesilleri, gerekirse AMD/Intel Mac) için
+     arşiv üret ve pakete koy. İlk açılışta GPU kodu hazır gelir.
+- **Ara çare (oyun tarafı, motor beklemeden):** ilk açılışta yükleme ekranı arkasında pipeline ısıtma ve ilerleme
+  çubuğu: oyuncu donuk pencere yerine ilerleyen bir ekran görür. Toplam süreyi kısaltmaz.
+- **Windows:** D3D12'de benzer bir ilk açılış maliyeti olabilir; gerçek bir Windows PC'de ölçülmeli.
+- **Bitti:** soğuk ilk açılışta menü ve arena birkaç saniyede; 0.1 yöntemiyle ölçülmüş.
 
 ### 0.5 Güneşte contact shadows
 - **Neden:** 4.8 ışık başına ekran uzayı contact shadows getirdi (`servers/rendering/rendering_server.h:328`,

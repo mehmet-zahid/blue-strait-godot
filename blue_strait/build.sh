@@ -172,7 +172,7 @@ fi
 
 if wants profile; then
     # Ayrı sonek: nesne dosyaları ve ikili normal araçtan ayrı (extra_suffix ikisine de eklenir).
-    build editor arm64 profiler=instruments extra_suffix=instruments
+    build editor arm64 profiler=instruments extra_suffix=instruments debug_symbols=yes # semboller: Instruments adları göstersin
     if [[ $install == 1 ]]; then
         mkdir -p "$HOME/.local/godot/blue-strait-profile"
         cp -f "bin/godot.macos.editor$SFX.arm64.instruments" "$HOME/.local/godot/blue-strait-profile/godot"
