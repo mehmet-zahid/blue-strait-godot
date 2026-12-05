@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Blue Strait motor forkunu derler (macOS ana makinesinde).
 #   blue_strait/build.sh [tools|templates|windows|linux|desktop|all] [--arch arm64|universal]
-#                        [--linux-arch x86_64|arm64|all] [--release-only] [--no-install]
+#                        [--linux-arch x86_64|arm64|all] [--release-only] [--no-install] [--double]
 # tools     : editör ikilisi; oyunda yalnız headless araç (import, export, testler) olarak kullanılır.
 # templates : macOS şablonları (template_release + template_debug), macos.zip olarak paketlenir.
 # windows   : Windows x86_64 şablonları, Mac'te MinGW-GCC ile çapraz derleme (brew install mingw-w64).
@@ -10,22 +10,26 @@
 # desktop   : templates + windows (macOS + Windows, şimdiki Steam hedefleri).
 # all       : tools + desktop.
 # Kurulum: araç ~/.local/godot/blue-strait/godot, şablonlar Godot'nun export_templates/<sürüm>/ klasörüne.
+# --double  : precision=double (ROADMAP A1 denemesi). Şimdilik yalnız tools; araç ~/.local/godot/blue-strait-double/godot.
+#             Nesne dosyaları .double sonekiyle ayrı tutulur, tek hassasiyetli derlemeyi bozmaz.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
 
 what="${1:-all}"; shift || true
-arch="universal"; linux_arch="all"; linux_targets="template_release template_debug"; install=1
+arch="universal"; linux_arch="all"; linux_targets="template_release template_debug"; install=1; double=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --arch) arch="$2"; shift 2 ;;
         --linux-arch) linux_arch="$2"; shift 2 ;;
         --release-only) linux_targets="template_release"; shift ;; # linux: yalnız template_release (oda sunucusu)
         --no-install) install=0; shift ;;
+        --double) double=1; shift ;;
         *) echo "bilinmeyen seçenek: $1" >&2; exit 2 ;;
     esac
 done
 case "$what" in tools|templates|windows|linux|desktop|all) ;; *) echo "kullanım: $0 [tools|templates|windows|linux|desktop|all] [--arch arm64|universal] [--linux-arch x86_64|arm64|all] [--no-install]" >&2; exit 2 ;; esac
+if [[ $double == 1 && "$what" != tools ]]; then echo "--double şimdilik yalnız tools ile" >&2; exit 2; fi
 case "$linux_arch" in x86_64|arm64) ;; all) linux_arch="x86_64 arm64" ;; *) echo "--linux-arch: x86_64|arm64|all" >&2; exit 2 ;; esac
 wants() { # hedef adı: bu çağrı onu kapsıyor mu?
     case "$1" in
@@ -148,11 +152,17 @@ build_linux() {
 deps
 
 if wants tools; then
-    build editor arm64
+    if [[ $double == 1 ]]; then
+        build editor arm64 precision=double
+        bin_tool=bin/godot.macos.editor.double.arm64; tool_dir="$HOME/.local/godot/blue-strait-double"
+    else
+        build editor arm64
+        bin_tool=bin/godot.macos.editor.arm64; tool_dir="$HOME/.local/godot/blue-strait"
+    fi
     if [[ $install == 1 ]]; then
-        mkdir -p "$HOME/.local/godot/blue-strait"
-        cp -f bin/godot.macos.editor.arm64 "$HOME/.local/godot/blue-strait/godot"
-        echo "araç kuruldu: $HOME/.local/godot/blue-strait/godot ($("$HOME/.local/godot/blue-strait/godot" --version))"
+        mkdir -p "$tool_dir"
+        cp -f "$bin_tool" "$tool_dir/godot"
+        echo "araç kuruldu: $tool_dir/godot ($("$tool_dir/godot" --version))"
     fi
 fi
 

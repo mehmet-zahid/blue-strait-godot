@@ -40,7 +40,11 @@ blue_strait/build.sh windows                  # Windows x86_64, MinGW-GCC çapra
 blue_strait/build.sh linux                    # Linux x86_64 + arm64, Docker + buildroot SDK (yarım, aşağıya bak)
 blue_strait/build.sh desktop                  # templates + windows (Linux bilerek dahil değil)
 blue_strait/build.sh all                      # tools + desktop
+blue_strait/build.sh tools --double           # precision=double araç → ~/.local/godot/blue-strait-double/godot (ROADMAP A1)
 ```
+
+Görüntü ölçümü (`--write-movie` kaydı üstünde, `uv run --with numpy python ...`): `measure/jitter.py` ekran bölgesinin
+kareden kareye kaymasını faz korelasyonuyla, `measure/flicker.py` kareler arası piksel değişimini verir.
 
 - **Araç (`target=editor`)**: editör arayüzünü kullanmıyoruz; bu ikili oyun deposunda yalnız komut satırı aracı:
   içe aktarma (`--import`), dışa aktarma (`--export-release`) ve testler. Oyunun `tools/godot.sh`'ı önce bunu bulur.

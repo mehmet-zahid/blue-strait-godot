@@ -11,12 +11,12 @@ bütçesi, `.claude/skills/blue-strait-troubleshooting/SKILL.md`, `game/data/des
 | # | İş | Nerede | Merge riski | Durum |
 |---|---|---|---|---|
 | 0.1 | Shader Baker | oyun (`export_presets.cfg`) | yok | bekliyor |
-| 0.2 | Metal GPU zamanını yeniden ölç | oyun (`dyn_res`) | yok | bekliyor |
+| 0.2 | Metal GPU zamanını yeniden ölç | oyun (`dyn_res`) | yok | ipucu var: Movie Writer Metal'de GPU süresi raporluyor |
 | 0.3 | Profiler şablonu | `build.sh` | yok | bekliyor |
 | 0.4 | PGO + CPU hedefi | `build.sh` | yok | bekliyor |
 | 0.5 | Güneşte contact shadows | oyun | yok | bekliyor |
-| A1 | `precision=double` deneme derlemesi | `build.sh` | yok | bekliyor |
-| A2 | Kameraya göreli render | motor | orta | A1'e bağlı |
+| A1 | `precision=double` deneme derlemesi | `build.sh` | yok | ölçüldü (5 Ara): render tarafı başarılı, geçiş için oyun işi var |
+| A2 | Kameraya göreli render | motor | orta | ertelendi: A1 kokpit ve gölgeyi çözdü |
 | B | Gölge basamaklarını kademeli güncelleme | motor | düşük | bekliyor |
 | C | Ölçekleyiciler: FSR 3.1, DLSS, MetalFX ara kare | motor | orta | bekliyor |
 | D1 | Fiziksel atmosfer (LUT) | oyun (`CompositorEffect`) | yok | bekliyor |
@@ -80,6 +80,8 @@ bütçesi, `.claude/skills/blue-strait-troubleshooting/SKILL.md`, `game/data/des
   `RenderingDevice.get_captured_timestamp_gpu_time` değerlerini oku. Sıfırdan farklıysa `dyn_res.gd`'de Metal için
   de GPU yolunu aç.
 - **Bitti:** Mac'te dinamik çözünürlük Vulkan ve D3D12'deki gibi GPU süresine oranla karar veriyor.
+- **İpucu (5 Aralık 2026):** forkun motoruyla `--write-movie` sonunda Metal'de "GPU render time: 15,9 ms/frame"
+  yazıyor. Zaman damgaları çalışıyor, `dyn_res`'in okuduğu yol ayrıca doğrulanmalı.
 
 ### 0.3 Profiler şablonu
 - **Neden:** hangi geçişin (gölge, bulut, arazi, SMAA, ölçekleyici) ne kadar sürdüğünü görmeden B, C ve D
@@ -130,6 +132,51 @@ bütçesi, `.claude/skills/blue-strait-troubleshooting/SKILL.md`, `game/data/des
   3. Kare süresi ve bellek farkı.
 - **Karar:** kokpit hilesiz titremiyorsa ve maliyet ihmal edilebilirse double kalıcı olur. Gölge ve world-space
   shader'lar sorun çıkarırsa A2'ye geçilir.
+
+#### A1 sonucu (5 Aralık 2026)
+
+Derleme: `blue_strait/build.sh tools --double` → `~/.local/godot/blue-strait-double/godot`
+(`4.8.rc.double.blue_strait.83549100c`, nesne dosyaları `.double` sonekiyle ayrı, tek hassasiyetli derlemeye dokunmaz).
+Deney oyunun APFS klonunda yapıldı (`cp -c`, asıl oyun klasörüne dokunulmadı).
+
+Sahne: İLK IŞIK, katapultta bekleyen kokpit (gemi 40 km'de), `--cockpit=3d --force-draw`, 1600×900,
+`--write-movie` 30 fps, 900 kare, ilk 240 kare atlandı (659 kare çifti). Kare çiftleri arası kayma faz korelasyonuyla
+(alt piksel), panel bölgesi 512×256.
+
+| Motor | Kokpit hilesi | Panel kayması rms / tepe | Yan konsol değişimi ort. / p99 / >12 olan piksel |
+|---|---|---|---|
+| tek | açık (bugünkü oyun) | 0,036 / 0,08 px | 1,95 / 18,9 / %3,4 |
+| tek | kapalı | **0,304 / 1,01 px** | 2,24 / 13,5 / %3,9 |
+| double | kapalı | **0,036 / 0,08 px** | 1,69 / **9,1** / %2,5 |
+
+- **Kokpit:** double motor hilesiz, hileli tabanla aynı sonucu veriyor (0,036 px, MJPEG gürültüsü düzeyi).
+  `cockpit_seat.gdshaderinc` ve motion vector için `prev_seat_*` düzeneği silinebilir.
+- **Gölge:** statik yan konsolda kareler arası değişimin p99'u yarıya iniyor (18,9 → 9,1). Bu, gölge adımının
+  büyük ölçüde gittiğini gösteriyor. Ekranda başka hareketli şeyler (MFD, buhar) olduğu için kesin değil, gözle
+  kontrol edilmeli.
+- **Maliyet:** yok. Isınmış shader önbelleğiyle iki koşu: CPU render 0,52 / 0,53 ms, GPU 15,9 / 15,8 ms (tek / double).
+  İlk koşuda double shader varyantları derlendiği için CPU render 1,8 ms görünür, ölçerken önbelleği ısıt.
+- **Testler:** `bun run game:test` tek motorla 108 test 0 hata, double motorla 8 hata. Hepsi oyun tarafında:
+  - 6 × `test_net_session`: `NetProtocol` konumu ve benzerlerini `put_float` ile 32 bit gönderiyor. Tek
+    hassasiyette sim durumu zaten float32 olduğu için gidiş-dönüş birebir eşitti ve tahmin "mikrometresine" tutuyordu.
+    Double'da ya hassas alanlar `put_double` ile gider ya da sim durumu her tikte float32'ye yuvarlanır.
+  - `test_arena_detection_lock`: test hedefi 0,001 m/s ile yerleştiriyor, `FlightModel.reset` ise
+    `velocity.length() > 1e-3` istiyor. float32'de 0,001 biraz büyük yuvarlandığı için geçiyordu, double'da eşit
+    olduğu için hedefler hep ileri bakıyor. Test fikstürü düzeltmesi (ör. 0,01 m/s).
+  - `test_mission_night_hawk`: sim yörüngesi değişti, görev 5,5 → 4,9 dk sürdü (eşik 5 dk). Sim sayıları
+    değiştiği için beklenen. Eşik ya da senaryo gözden geçirilir.
+- **Çökme:** GodotSteam (tek hassasiyetli godot-cpp ile derlenmiş) double motorda açılışta yığın taşmasıyla çöküyor
+  (`__stack_chk_fail`, `libgodotsteam...dylib`). Deneyde eklenti kapatıldı. Oyun Steam'e yalnız
+  `Engine.has_singleton("Steam")` ile eriştiği için eklentisiz sorunsuz açılıyor.
+
+**Öneri: double'a geç, A2'yi ertele.** Geçiş için yapılacaklar:
+1. GodotSteam'i kaynağından `precision=double` ile derle (macOS universal, Windows x86_64).
+2. `build.sh`: `--double`'ı şablonlara ve Linux sunucusuna genişlet. Double şablonlar
+   `export_templates/4.8.rc.double/` klasörüne kurulur (`core/version.h:67`), tek hassasiyetlilerle çakışmaz.
+3. Oyun: `NetProtocol`'ün hassas alanları, iki test düzeltmesi, `SIM_HASH` parmak izlerinin ve kayıtlı
+   replay'lerin yenilenmesi (sim sayıları değişiyor), kokpit hilesinin silinmesi.
+4. Oda sunucusu ve istemciler aynı anda geçer: sim ve ağ farklı hassasiyetteki eşler arasında tutmaz.
+5. Geçişten sonra `game:test`, `game:leaks`, kokpit ölçümünün tekrarı ve gözle gölge kontrolü.
 
 ### A2. Kameraya göreli render
 - **Ne:** UE5'in "translated world space" yaklaşımı. Instance transform'ları ve ışık matrisleri GPU'ya gitmeden önce
