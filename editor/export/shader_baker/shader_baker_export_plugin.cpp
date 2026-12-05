@@ -118,6 +118,19 @@ bool ShaderBakerExportPlugin::_begin_customize_resources(const Ref<EditorExportP
 	to_hash.append(GODOT_VERSION_HASH);
 	to_hash.append("[Renderer]");
 	to_hash.append(shader_cache_renderer_name);
+	// blue_strait: what the baked shaders depend on beyond the engine. Without these, exporting macOS then Windows
+	// (or the same platform after changing its minimum OS, which sets Metal's MSL target) reused the first export's
+	// customized resources: the second export never handed them to the baker (79 of 312 groups baked for Windows).
+	to_hash.append("[Platform]");
+	to_hash.append(shader_cache_platform_name);
+	to_hash.append("[Driver]");
+	to_hash.append(shader_container_driver);
+	for (const char *option : { "application/min_macos_version_arm64", "application/min_macos_version_x86_64", "application/min_ios_version" }) {
+		if (get_export_preset()->has(option)) {
+			to_hash.append(vformat("[%s]", option));
+			to_hash.append(String(get_export_preset()->get(option)));
+		}
+	}
 	customization_configuration_hash = to_hash.as_string().hash64();
 
 	BitField<RenderingShaderLibrary::FeatureBits> renderer_features = {};
