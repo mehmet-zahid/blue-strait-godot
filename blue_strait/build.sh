@@ -10,8 +10,9 @@
 # desktop   : templates + windows (macOS + Windows, şimdiki Steam hedefleri).
 # all       : tools + desktop.
 # Kurulum: araç ~/.local/godot/blue-strait/godot, şablonlar Godot'nun export_templates/<sürüm>/ klasörüne.
-# --double  : precision=double (ROADMAP A1 denemesi). Şimdilik yalnız tools; araç ~/.local/godot/blue-strait-double/godot.
-#             Nesne dosyaları .double sonekiyle ayrı tutulur, tek hassasiyetli derlemeyi bozmaz.
+# --double  : precision=double (ROADMAP A1) her hedefte. Araç ~/.local/godot/blue-strait-double/godot, şablonlar
+#             export_templates/<sürüm>.double/ klasörüne (Godot'nun double editörü orada arar, core/version.h).
+#             Nesne dosyaları ve ikililer .double sonekiyle ayrı tutulur, tek hassasiyetli derlemeyi bozmaz.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
@@ -29,7 +30,8 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 case "$what" in tools|templates|windows|linux|desktop|all) ;; *) echo "kullanım: $0 [tools|templates|windows|linux|desktop|all] [--arch arm64|universal] [--linux-arch x86_64|arm64|all] [--no-install]" >&2; exit 2 ;; esac
-if [[ $double == 1 && "$what" != tools ]]; then echo "--double şimdilik yalnız tools ile" >&2; exit 2; fi
+P=(); SFX=""
+if [[ $double == 1 ]]; then P=(precision=double); SFX=".double"; fi
 case "$linux_arch" in x86_64|arm64) ;; all) linux_arch="x86_64 arm64" ;; *) echo "--linux-arch: x86_64|arm64|all" >&2; exit 2 ;; esac
 wants() { # hedef adı: bu çağrı onu kapsıyor mu?
     case "$1" in
@@ -59,7 +61,7 @@ deps() {
 build() { # target arch [extra scons args]
     local target="$1" a="$2"; shift 2
     echo "== scons target=$target arch=$a $*"
-    scons platform=macos arch="$a" target="$target" vulkan_sdk_path="$MVK" -j"$JOBS" "$@"
+    scons platform=macos arch="$a" target="$target" vulkan_sdk_path="$MVK" -j"$JOBS" ${P[@]+"${P[@]}"} "$@"
 }
 
 archs() { if [[ "$arch" == universal ]]; then echo arm64 x86_64; else echo "$arch"; fi; }
@@ -67,12 +69,12 @@ archs() { if [[ "$arch" == universal ]]; then echo arm64 x86_64; else echo "$arc
 lipo_or_copy() { # target
     local t="$1"
     if [[ "$arch" == universal ]]; then
-        lipo -create "bin/godot.macos.$t.x86_64" "bin/godot.macos.$t.arm64" -output "bin/godot.macos.$t.universal"
+        lipo -create "bin/godot.macos.$t$SFX.x86_64" "bin/godot.macos.$t$SFX.arm64" -output "bin/godot.macos.$t$SFX.universal"
     fi
 }
 
 template_version() {
-    python3 -c 'import version as v; n=f"{v.major}.{v.minor}"+(f".{v.patch}" if v.patch else ""); print(f"{n}.{v.status}{v.module_config}")'
+    echo "$(python3 -c 'import version as v; n=f"{v.major}.{v.minor}"+(f".{v.patch}" if v.patch else ""); print(f"{n}.{v.status}{v.module_config}")')$SFX"
 }
 
 template_dir() { echo "$HOME/Library/Application Support/Godot/export_templates/$(template_version)"; }
@@ -107,15 +109,15 @@ build_windows() {
     for t in template_release template_debug; do
         local extra=(debug_symbols=no)
         [[ "$t" == template_release ]] && extra+=(production=yes)
-        echo "== scons platform=windows arch=x86_64 target=$t ${extra[*]}"
-        scons platform=windows arch=x86_64 use_mingw=yes target="$t" "${extra[@]}" -j"$JOBS"
-        x86_64-w64-mingw32-strip "bin/godot.windows.$t.x86_64.exe" "bin/godot.windows.$t.x86_64.console.exe"
+        echo "== scons platform=windows arch=x86_64 target=$t ${extra[*]} ${P[*]+"${P[*]}"}"
+        scons platform=windows arch=x86_64 use_mingw=yes target="$t" "${extra[@]}" ${P[@]+"${P[@]}"} -j"$JOBS"
+        x86_64-w64-mingw32-strip "bin/godot.windows.$t$SFX.x86_64.exe" "bin/godot.windows.$t$SFX.x86_64.console.exe"
     done
     if [[ $install == 1 ]]; then
-        install_template bin/godot.windows.template_release.x86_64.exe windows_release_x86_64.exe
-        install_template bin/godot.windows.template_debug.x86_64.exe windows_debug_x86_64.exe
-        install_template bin/godot.windows.template_release.x86_64.console.exe windows_release_x86_64_console.exe
-        install_template bin/godot.windows.template_debug.x86_64.console.exe windows_debug_x86_64_console.exe
+        install_template "bin/godot.windows.template_release$SFX.x86_64.exe" windows_release_x86_64.exe
+        install_template "bin/godot.windows.template_debug$SFX.x86_64.exe" windows_debug_x86_64.exe
+        install_template "bin/godot.windows.template_release$SFX.x86_64.console.exe" windows_release_x86_64_console.exe
+        install_template "bin/godot.windows.template_debug$SFX.x86_64.console.exe" windows_debug_x86_64_console.exe
     fi
 }
 
@@ -138,12 +140,12 @@ build_linux() {
     mkdir -p bin/linux
     # shellcheck disable=SC2086
     docker run --rm --platform linux/amd64 -v "$LINUX_VOLUME:/src" -v "$ROOT/bin/linux:/out" \
-        -e BUILD_NAME="$BUILD_NAME" -e TARGETS="$linux_targets" "$LINUX_IMAGE" $linux_arch
+        -e BUILD_NAME="$BUILD_NAME" -e TARGETS="$linux_targets" -e PRECISION="${SFX#.}" "$LINUX_IMAGE" $linux_arch
     if [[ $install == 1 ]]; then
         local a t
         for a in $linux_arch; do
             for t in $linux_targets; do
-                install_template "bin/linux/godot.linuxbsd.$t.$a" "linux_${t#template_}.$a"
+                install_template "bin/linux/godot.linuxbsd.$t$SFX.$a" "linux_${t#template_}.$a"
             done
         done
     fi
@@ -152,13 +154,9 @@ build_linux() {
 deps
 
 if wants tools; then
-    if [[ $double == 1 ]]; then
-        build editor arm64 precision=double
-        bin_tool=bin/godot.macos.editor.double.arm64; tool_dir="$HOME/.local/godot/blue-strait-double"
-    else
-        build editor arm64
-        bin_tool=bin/godot.macos.editor.arm64; tool_dir="$HOME/.local/godot/blue-strait"
-    fi
+    build editor arm64
+    bin_tool="bin/godot.macos.editor$SFX.arm64"; tool_dir="$HOME/.local/godot/blue-strait"
+    [[ $double == 1 ]] && tool_dir="$HOME/.local/godot/blue-strait-double"
     if [[ $install == 1 ]]; then
         mkdir -p "$tool_dir"
         cp -f "$bin_tool" "$tool_dir/godot"
@@ -174,11 +172,11 @@ if wants templates; then
     lipo_or_copy template_release
     lipo_or_copy template_debug
 
-    pkg="bin/blue_strait_templates"
+    pkg="bin/blue_strait_templates$SFX"
     rm -rf "$pkg" && mkdir -p "$pkg/macos_template.app/Contents/MacOS"
     cp -R misc/dist/macos_template.app/. "$pkg/macos_template.app/"
-    cp "bin/godot.macos.template_release.$arch" "$pkg/macos_template.app/Contents/MacOS/godot_macos_release.$arch"
-    cp "bin/godot.macos.template_debug.$arch" "$pkg/macos_template.app/Contents/MacOS/godot_macos_debug.$arch"
+    cp "bin/godot.macos.template_release$SFX.$arch" "$pkg/macos_template.app/Contents/MacOS/godot_macos_release.$arch"
+    cp "bin/godot.macos.template_debug$SFX.$arch" "$pkg/macos_template.app/Contents/MacOS/godot_macos_debug.$arch"
     chmod +x "$pkg/macos_template.app/Contents/MacOS/"*
     (cd "$pkg" && rm -f macos.zip && zip -q -r -X macos.zip macos_template.app)
 

@@ -15,7 +15,7 @@ bütçesi, `.claude/skills/blue-strait-troubleshooting/SKILL.md`, `game/data/des
 | 0.3 | Profiler şablonu | `build.sh` | yok | bekliyor |
 | 0.4 | PGO + CPU hedefi | `build.sh` | yok | bekliyor |
 | 0.5 | Güneşte contact shadows | oyun | yok | bekliyor |
-| A1 | `precision=double` deneme derlemesi | `build.sh` | yok | ölçüldü (5 Ara): render tarafı başarılı, geçiş için oyun işi var |
+| A1 | `precision=double` | `build.sh` + oyun | yok | hazır (5 Ara): motor, şablonlar, GodotSteam, oyun; geçiş günü bekliyor |
 | A2 | Kameraya göreli render | motor | orta | ertelendi: A1 kokpit ve gölgeyi çözdü |
 | B | Gölge basamaklarını kademeli güncelleme | motor | düşük | bekliyor |
 | C | Ölçekleyiciler: FSR 3.1, DLSS, MetalFX ara kare | motor | orta | bekliyor |
@@ -177,13 +177,29 @@ Sahne: İLK IŞIK, katapultta bekleyen kokpit (gemi 40 km'de), `--cockpit=3d --f
    ister. Klonda doğrulandı: `.gdextension`'a `macos.double.debug` gibi satırlar eklenince double motor double
    kütüphaneyi, tek motor eskisini seçiyor (en çok etiketi tutan satır kazanır,
    `core/extension/gdextension_library_loader.cpp:102`); ikisinde de `Steam` singleton'ı var, double motor pencereli
-   İLK IŞIK'ı 600 kare çökmeden koştu. Oyuna kurulması geçişin oyun adımıyla birlikte.
-2. `build.sh`: `--double`'ı şablonlara ve Linux sunucusuna genişlet. Double şablonlar
-   `export_templates/4.8.rc.double/` klasörüne kurulur (`core/version.h:67`), tek hassasiyetlilerle çakışmaz.
-3. Oyun: `NetProtocol`'ün hassas alanları, iki test düzeltmesi, `SIM_HASH` parmak izlerinin ve kayıtlı
-   replay'lerin yenilenmesi (sim sayıları değişiyor), kokpit hilesinin silinmesi.
-4. Oda sunucusu ve istemciler aynı anda geçer: sim ve ağ farklı hassasiyetteki eşler arasında tutmaz.
-5. Geçişten sonra `game:test`, `game:leaks`, kokpit ölçümünün tekrarı ve gözle gölge kontrolü.
+   İLK IŞIK'ı 600 kare çökmeden koştu. Kütüphaneler oyunun `addons/godotsteam/`'ine `*.double.*` satırlarıyla
+   eklendi; tek hassasiyetli oyun eskisini yüklemeye devam ediyor.
+2. ~~`build.sh`: `--double`'ı şablonlara ve Linux sunucusuna genişlet.~~ Yapıldı (5 Aralık 2026):
+   `build.sh desktop --double` (macOS universal + Windows x86_64) ve
+   `build.sh linux --linux-arch arm64 --release-only --double` (oda sunucusu). Şablonlar
+   `export_templates/4.8.rc.double/` klasöründe (`core/version.h:67`), tek hassasiyetlilere dokunmaz; ikililerin
+   sürüm dizesi `4.8.rc.double.blue_strait`. Klonda double araçla macOS dışa aktarımı: paket double GodotSteam'i
+   içeriyor, uygulama 600 kare koştu, Steam yokken `SteamAPI_Init` başarısız olup oyun Steam'siz devam etti.
+3. ~~Oyun tarafı.~~ Yapıldı, oyun artık iki motorda da çalışıyor (tam `game:test` tek ve double: 108 / 0):
+   - `NetProtocol`: vektör ve bazlar float32'ye tam sığmıyorsa 64 bit gider (`T_VEC3D`, `T_VEC2D`, `T_BASISD`;
+     tek hassasiyette bayt bayt aynı). Kendi jet bloğunda aynı değerin ikinci kopyası 3 baytlık `T_SAME` referansıyla
+     gider (uçak, uçuş modelinin `pos`, `vel`, `basis`, `speed` kopyasını taşıyordu): tam blok tek 1028 → 974 B,
+     double 1220 → 1100 B; FFA ilk paketi yine 1392 B MTU altında. Protokol sürümü 8. `data_hash` double motorda
+     "precision=double" da karıştırır: farklı hassasiyetteki eşler el sıkışmada reddedilir.
+   - Testler: kilit testinin fikstürü 0,001 → 0,01 m/s; Gece Şahini süre eşiği 5 → 4,5 dk (senaryo adımları iki
+     motorda aynı, yalnız kaotik dalaş ve dönüş değişiyor); ağ oturumu top ateşlenene kadar 60 → en çok 120 sn.
+   - `SIM_HASH` testlerde sabit değerle kıyaslanmıyor, depoda kayıtlı replay yok. Yerelde (video için) kaydedilmiş
+     replay'ler double motorda farklı oynar.
+4. **Geçiş günü (kalan):** `tools/godot.sh`'ın double aracı seçmesi, oda sunucusu imajının double şablonla yeniden
+   kurulup sunucuya yüklenmesi, istemci dışa aktarımlarının double şablonla yapılması. Hepsi aynı anda: sim ve ağ
+   farklı hassasiyetteki eşler arasında tutmaz (artık el sıkışma reddediyor).
+5. Geçişten sonra: kokpit hilesinin (`cockpit_seat.gdshaderinc`, `prev_seat_*`) silinmesi, `game:test`,
+   `game:leaks`, kokpit ölçümünün tekrarı ve gözle gölge kontrolü; troubleshooting notunun güncellenmesi.
 
 ### A2. Kameraya göreli render
 - **Ne:** UE5'in "translated world space" yaklaşımı. Instance transform'ları ve ışık matrisleri GPU'ya gitmeden önce

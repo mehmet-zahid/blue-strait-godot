@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Kapsayıcı içinde çalışır (blue_strait/build.sh linux çağırır). /src: kaynak (Docker birimi), /out: çıktı.
-#   build_in_container.sh <arch...>   arch: x86_64 | arm64; TARGETS (ortam) derlenecek şablonlar, varsayılan ikisi
+#   build_in_container.sh <arch...>   arch: x86_64 | arm64; TARGETS (ortam) derlenecek şablonlar, varsayılan ikisi;
+#   PRECISION=double (ortam) precision=double derler (ikili adında .double)
 set -euo pipefail
 cd /src
 JOBS="${JOBS:-$(nproc)}"
@@ -15,9 +16,11 @@ for arch in "$@"; do
     for target in ${TARGETS:-template_release template_debug}; do
         extra=(debug_symbols=no)
         [[ "$target" == template_release ]] && extra+=(production=yes)
+        sfx=""
+        if [[ "${PRECISION:-}" == double ]]; then extra+=(precision=double); sfx=".double"; fi
         echo "== scons platform=linuxbsd arch=$arch target=$target ${extra[*]}"
         scons platform=linuxbsd arch="$arch" target="$target" "${extra[@]}" -j"$JOBS"
-        bin="bin/godot.linuxbsd.$target.$arch"
+        bin="bin/godot.linuxbsd.$target$sfx.$arch"
         "$triple-strip" "$bin"
         cp -f "$bin" /out/
         file "/out/$(basename "$bin")"
