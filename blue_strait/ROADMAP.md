@@ -170,7 +170,14 @@ Sahne: İLK IŞIK, katapultta bekleyen kokpit (gemi 40 km'de), `--cockpit=3d --f
   `Engine.has_singleton("Steam")` ile eriştiği için eklentisiz sorunsuz açılıyor.
 
 **Öneri: double'a geç, A2'yi ertele.** Geçiş için yapılacaklar:
-1. GodotSteam'i kaynağından `precision=double` ile derle (macOS universal, Windows x86_64).
+1. ~~GodotSteam'i kaynağından `precision=double` ile derle (macOS universal, Windows x86_64).~~ Yapıldı (5 Aralık
+   2026): `blue_strait/build_godotsteam.sh --sdk <steamworks_sdk_165.zip>` → `bin/godotsteam_double/`. GodotSteam
+   4.24 (`v4.24-gde`, en güncel) + Steamworks SDK 1.65 (en güncel; SDK'nın `libsteam_api`'si Valve'ın 1 Ağustos'ta
+   yeniden imzaladığı derleme, oyundaki 21 Temmuz tarihli). Windows DLL'i yalnız KERNEL32 + UCRT + `steam_api64.dll`
+   ister. Klonda doğrulandı: `.gdextension`'a `macos.double.debug` gibi satırlar eklenince double motor double
+   kütüphaneyi, tek motor eskisini seçiyor (en çok etiketi tutan satır kazanır,
+   `core/extension/gdextension_library_loader.cpp:102`); ikisinde de `Steam` singleton'ı var, double motor pencereli
+   İLK IŞIK'ı 600 kare çökmeden koştu. Oyuna kurulması geçişin oyun adımıyla birlikte.
 2. `build.sh`: `--double`'ı şablonlara ve Linux sunucusuna genişlet. Double şablonlar
    `export_templates/4.8.rc.double/` klasörüne kurulur (`core/version.h:67`), tek hassasiyetlilerle çakışmaz.
 3. Oyun: `NetProtocol`'ün hassas alanları, iki test düzeltmesi, `SIM_HASH` parmak izlerinin ve kayıtlı
