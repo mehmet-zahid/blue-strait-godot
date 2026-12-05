@@ -10,11 +10,12 @@ bütçesi, `.claude/skills/blue-strait-troubleshooting/SKILL.md`, `game/data/des
 
 | # | İş | Nerede | Merge riski | Durum |
 |---|---|---|---|---|
-| 0.1 | Shader Baker | oyun (`export_presets.cfg`) | yok | bekliyor |
-| 0.2 | Metal GPU zamanını yeniden ölç | oyun (`dyn_res`) | yok | ipucu var: Movie Writer Metal'de GPU süresi raporluyor |
-| 0.3 | Profiler şablonu | `build.sh` | yok | bekliyor |
+| 0.1 | Shader Baker | oyun (`export_presets.cfg`, `tools/export.sh`) | yok | ölçüldü (5 Ara): Metal için Metal Toolchain gerekiyor |
+| 0.2 | Metal GPU zamanını yeniden ölç | oyun (`dyn_res`) | yok | **bitti (5 Ara)**: kod değişikliği gerekmedi |
+| 0.3 | Profiler şablonu | `build.sh` | yok | **bitti (5 Ara)**: `build.sh profile` |
 | 0.4 | PGO + CPU hedefi | `build.sh` | yok | bekliyor |
 | 0.5 | Güneşte contact shadows | oyun | yok | bekliyor |
+| 0.6 | 3B dokularda VRAM sıkıştırması | oyun (`.import`) | yok | bulundu (5 Ara): ~250 MB GPU belleği |
 | A1 | `precision=double` | `build.sh` + oyun | yok | **bitti (5 Ara)**: oyun ve oda sunucusu double motorda |
 | A2 | Kameraya göreli render | motor | orta | ertelendi: A1 kokpit ve gölgeyi çözdü |
 | B | Gölge basamaklarını kademeli güncelleme | motor | düşük | bekliyor |
@@ -72,6 +73,32 @@ bütçesi, `.claude/skills/blue-strait-troubleshooting/SKILL.md`, `game/data/des
   boyutundaki artış.
 - **Bitti:** ilk açılışta ve yeni bir sahne yüklenirken 50 ms'yi aşan kare yok. `warm_s` düşürülebilir.
 
+#### 0.1 ölçümü (5 Aralık 2026, M4 Pro, macOS release paketi)
+Ölçüm: dışa aktarılmış paket, oyuncunun yolu (`--autolaunch=arena --bot`, menü → yükleme → arena), `--print-fps`
+saniye satırları zaman damgasıyla (Python `pty` sarmalayıcısı: release derleme stdout'u satır satır boşaltmıyor).
+"Soğuk" = oyuncunun gerçek ilk açılışı: Godot'nun `user://shader_cache` ve `user://vulkan`'ı ile macOS'un uygulamaya
+ait Metal derleme önbelleği (`$(getconf DARWIN_USER_CACHE_DIR)com.bluestrait.game/com.apple.metal`) silinmiş.
+
+| Paket | Menünün ilk karesi | Arenada oynanabilir | Not |
+|---|---|---|---|
+| Baker kapalı, soğuk | 38 sn | **119 sn** | menüden arenaya geçişte ~74 sn neredeyse donuk |
+| Baker açık (yalnız SPIR-V), soğuk | 37 sn | **116 sn** | ~3 sn kazanç |
+| Baker kapalı, önbellekli | ilk saniye | ~4 sn | geçişte tek saniyelik düşüş |
+
+- **Asıl sorun ilk açılış:** oyuncu ilk açılışta ~2 dakika bekliyor, çoğu donuk pencere. Steam'de "çöktü" sanılıp
+  iade sebebi olur. Maliyetin neredeyse hepsi Metal derlemesi (MSL → GPU kodu); GLSL → SPIR-V pişirmek ~3 sn kazandırıyor.
+- **Baker `--headless`'ta sessizce çalışmaz:** `RendererSceneRenderRD` ister
+  (`editor/export/shader_baker/shader_baker_export_plugin.cpp`). Oyunun `tools/export.sh`'ı `--headless` dışa aktarıyor.
+  Pencereli dışa aktarma 94 → 414 sn sürdü, paket +16 MB.
+- **Mac'te `.metallib` için Metal Toolchain gerekiyor:** Xcode 27'de ayrı bileşen
+  (`xcodebuild -downloadComponent MetalToolchain`); yokken "Metal shader baking limited to SPIR-V" uyarısı verip yalnız
+  SPIR-V pişiriyor. Sıradaki adım: toolchain kurulup `.metallib` pişirilmiş paket aynı yöntemle ölçülür.
+- **Yan bulgu:** pencereli editör dokuların "detect 3D" algılamasını tetikledi (bkz. 0.6). Baker için pencereli
+  dışa aktarma gerekiyorsa önce 0.6'ya karar verilmeli, yoksa her dışa aktarma `.import` dosyalarını değiştirir.
+- Ayar şimdilik kapalı: `.metallib` olmadan 5 dakikalık dışa aktarmaya karşılık ~3 sn.
+- Bu bir motor değişikliği gerektirmeyebilir; gerekirse oyun tarafında ilk açılışta yükleme ekranı arkasında pipeline
+  ısıtma da düşünülür (oyuncu donuk pencere yerine ilerleyen bir çubuk görür).
+
 ### 0.2 Metal'de GPU zamanı
 - **Neden:** `dyn_res` Metal'de GPU süresi alamadığı için duvar saati sezgisiyle karar veriyor. O ölçüm 4.7.2'deydi.
   4.8'in Metal 3 sürücüsü zaman damgalarını `supportsCounterSampling(AtStageBoundary)` ile uyguluyor
@@ -80,8 +107,10 @@ bütçesi, `.claude/skills/blue-strait-troubleshooting/SKILL.md`, `game/data/des
   `RenderingDevice.get_captured_timestamp_gpu_time` değerlerini oku. Sıfırdan farklıysa `dyn_res.gd`'de Metal için
   de GPU yolunu aç.
 - **Bitti:** Mac'te dinamik çözünürlük Vulkan ve D3D12'deki gibi GPU süresine oranla karar veriyor.
-- **İpucu (5 Aralık 2026):** forkun motoruyla `--write-movie` sonunda Metal'de "GPU render time: 15,9 ms/frame"
-  yazıyor. Zaman damgaları çalışıyor, `dyn_res`'in okuduğu yol ayrıca doğrulanmalı.
+- **Sonuç (5 Aralık 2026):** Metal 4.8'de GPU süresini veriyor: boş bir sahnede 120 karenin hiçbirinde sıfır yok
+  (medyan 6,4 ms; aynı sahne Vulkan/MoltenVK'da 5,5 ms). `dyn_res.gd` GPU süresi 0'dan büyükse zaten onu kullandığı
+  için kod değişikliği gerekmedi. Arena ULTRA bot, `--dyn-res=60 --dyn-log`: GPU 20 → 10 ms'ye inince ölçek
+  0,60 → 0,80, yük artınca geri iniyor. Oyunun notları (`dyn_res.gd`, `desktop.json`, ARCHITECTURE) güncellendi.
 
 ### 0.3 Profiler şablonu
 - **Neden:** hangi geçişin (gölge, bulut, arazi, SMAA, ölçekleyici) ne kadar sürdüğünü görmeden B, C ve D
@@ -89,6 +118,11 @@ bütçesi, `.claude/skills/blue-strait-troubleshooting/SKILL.md`, `game/data/des
 - **Yapılacak:** `build.sh profile` hedefi: `template_release` + `profiler=instruments` (Xcode Instruments'ın
   Points of Interest'ı) ve isteğe bağlı `profiler=tracy`. Normal şablonlardan ayrı bir klasöre kurulur.
 - **Bitti:** CEPHE bot sahnesinin Instruments'ta geçiş geçiş GPU ve CPU dökümü alınabiliyor. Döküm bu belgeye eklenir.
+- **Sonuç (5 Aralık 2026):** `blue_strait/build.sh profile`: araç ikilisi (template değil: oyun geliştirmede araçla
+  koşuyor) `profiler=instruments extra_suffix=instruments` ile, ~3 dk, `~/.local/godot/blue-strait-profile/godot`.
+  Normal derlemeden ayrı sonekli, oyun kendiliğinden seçmez. Doğrulama: arena bot 20 sn `xctrace` kaydında
+  `org.godotengine.godot` alt sisteminden ~18.800 işaret (kare başına render aygıtı aşamaları, fizik adımı, shader
+  derlemeleri). Kullanım README'de. CEPHE dökümü B maddesinden önce alınır.
 
 ### 0.4 PGO ve CPU hedefi
 - **Neden:** script + fizik ≈ 4 ms. GDScript VM'in büyük dispatch döngüsü profil güdümlü derlemeden çok yararlanır
@@ -102,6 +136,16 @@ bütçesi, `.claude/skills/blue-strait-troubleshooting/SKILL.md`, `game/data/des
 - **Ölçüm:** `dev/sim_bench.gd` ve `render_bench`'in `script` / `physics` sütunları. `SIM_HASH` parmak izi
   değişmemeli (determinizm).
 - **Bitti:** CPU tarafında ölçülmüş kazanç ve parmak izi aynı. Profil toplama `build.sh`'a otomatik bağlı.
+
+### 0.6 3B dokularda VRAM sıkıştırması (5 Aralık 2026'da bulundu)
+- **Neden:** Godot dokuları `detect_3d/compress_to` ile 3B'de kullanıldıklarını görünce GPU sıkıştırmasına (S3TC/BPTC,
+  ETC2/ASTC) çevirir; bu algılama yalnız renderer'ı olan editörde çalışır. Oyun hep `--headless` içe aktarıldığı için
+  hiç çalışmamış: uçak (fleet), gemi, kokpit, kara araçları, misafir uçaklar, helikopterler ve Boğaz arazisindeki
+  64 doku kayıpsız duruyor: GPU'da ~331 MB; sıkıştırmalı ~83 MB (mipmap dahil tahmin). Bant genişliği de düşer.
+- **Yapılacak:** bu dokulara `compress/mode=2` (VRAM sıkıştırmalı) ver; normal haritalara `compress/normal_map`.
+  Kahraman uçaklarda kalite gözle karşılaştırılır (hangar ve kovalama kamerası), gerekirse `compress/high_quality`
+  (BPTC). `game:leaks` VRAM'i yazar, önce/sonra kıyaslanır. Mobil paket ETC2/ASTC ile ayrıca kontrol edilir.
+- **Bitti:** VRAM ölçümle düşmüş, görüntü farkı kabul edilebilir (sahip karar verir).
 
 ### 0.5 Güneşte contact shadows
 - **Neden:** 4.8 ışık başına ekran uzayı contact shadows getirdi (`servers/rendering/rendering_server.h:328`,

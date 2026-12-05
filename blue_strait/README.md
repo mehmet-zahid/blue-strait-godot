@@ -47,6 +47,11 @@ blue_strait/build.sh all                      # tools + desktop
 blue_strait/build.sh tools --single           # eski tek hassasiyet → ~/.local/godot/blue-strait/godot (oyun kullanmaz)
 ```
 
+Profil: `blue_strait/build.sh profile` Instruments işaretli aracı kurar (`~/.local/godot/blue-strait-profile/godot`).
+Oyun deposunda kayıt: `xcrun xctrace record --template "Metal System Trace" --time-limit 20s --output arena.trace
+--launch -- ~/.local/godot/blue-strait-profile/godot --path game res://src/modes/arena/arena.tscn -- --bot`, sonra
+`open arena.trace` (Points of Interest: Godot'nun kare ve motor bölgeleri; Metal: GPU zaman çizelgesi).
+
 Görüntü ölçümü (`--write-movie` kaydı üstünde, `uv run --with numpy python ...`): `measure/jitter.py` ekran bölgesinin
 kareden kareye kaymasını faz korelasyonuyla, `measure/flicker.py` kareler arası piksel değişimini verir.
 

@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Blue Strait motor forkunu derler (macOS ana makinesinde).
-#   blue_strait/build.sh [tools|templates|windows|linux|desktop|all] [--arch arm64|universal]
+#   blue_strait/build.sh [tools|profile|templates|windows|linux|desktop|all] [--arch arm64|universal]
 #                        [--linux-arch x86_64|arm64|all] [--release-only] [--no-install] [--single]
 # tools     : editör ikilisi; oyunda yalnız headless araç (import, export, testler) olarak kullanılır.
+# profile   : tools'un Instruments işaretli eşi (profiler=instruments: kare ve motor bölgeleri os_signpost olarak).
+#             ~/.local/godot/blue-strait-profile/godot; oyun kendiliğinden seçmez: GODOT=... ile çalıştır,
+#             Instruments'ta Points of Interest + Metal System Trace ile kaydet (ROADMAP 0.3). all'a girmez.
 # templates : macOS şablonları (template_release + template_debug), macos.zip olarak paketlenir.
 # windows   : Windows x86_64 şablonları, Mac'te MinGW-GCC ile çapraz derleme (brew install mingw-w64).
 # linux     : Linux şablonları, Docker'da Godot'nun resmi buildroot SDK'sıyla (glibc 2.28; Steam Deck dahil).
@@ -31,7 +34,7 @@ while [[ $# -gt 0 ]]; do
         *) echo "bilinmeyen seçenek: $1" >&2; exit 2 ;;
     esac
 done
-case "$what" in tools|templates|windows|linux|desktop|all) ;; *) echo "kullanım: $0 [tools|templates|windows|linux|desktop|all] [--arch arm64|universal] [--linux-arch x86_64|arm64|all] [--no-install] [--single]" >&2; exit 2 ;; esac
+case "$what" in tools|profile|templates|windows|linux|desktop|all) ;; *) echo "kullanım: $0 [tools|profile|templates|windows|linux|desktop|all] [--arch arm64|universal] [--linux-arch x86_64|arm64|all] [--no-install] [--single]" >&2; exit 2 ;; esac
 P=(); SFX=""
 if [[ $double == 1 ]]; then P=(precision=double); SFX=".double"; fi
 case "$linux_arch" in x86_64|arm64) ;; all) linux_arch="x86_64 arm64" ;; *) echo "--linux-arch: x86_64|arm64|all" >&2; exit 2 ;; esac
@@ -39,6 +42,7 @@ wants() { # hedef adı: bu çağrı onu kapsıyor mu?
     case "$1" in
         tools) [[ "$what" == tools || "$what" == all ]] ;;
         linux) [[ "$what" == linux ]] ;;
+        profile) [[ "$what" == profile ]] ;;
         *) [[ "$what" == "$1" || "$what" == desktop || "$what" == all ]] ;;
     esac
 }
@@ -163,6 +167,16 @@ if wants tools; then
         mkdir -p "$tool_dir"
         cp -f "$bin_tool" "$tool_dir/godot"
         echo "araç kuruldu: $tool_dir/godot ($("$tool_dir/godot" --version))"
+    fi
+fi
+
+if wants profile; then
+    # Ayrı sonek: nesne dosyaları ve ikili normal araçtan ayrı (extra_suffix ikisine de eklenir).
+    build editor arm64 profiler=instruments extra_suffix=instruments
+    if [[ $install == 1 ]]; then
+        mkdir -p "$HOME/.local/godot/blue-strait-profile"
+        cp -f "bin/godot.macos.editor$SFX.arm64.instruments" "$HOME/.local/godot/blue-strait-profile/godot"
+        echo "profil aracı kuruldu: $HOME/.local/godot/blue-strait-profile/godot ($("$HOME/.local/godot/blue-strait-profile/godot" --version))"
     fi
 fi
 
