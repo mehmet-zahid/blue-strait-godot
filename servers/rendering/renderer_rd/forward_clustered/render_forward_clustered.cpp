@@ -90,9 +90,9 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_voxelgi() 
 	}
 }
 
-void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_fsr2(RendererRD::FSR2Effect *p_effect) {
-	if (fsr2_context == nullptr) {
-		fsr2_context = p_effect->create_context(render_buffers->get_internal_size(), render_buffers->get_target_size());
+void RenderForwardClustered::RenderBufferDataForwardClustered::ensure_fsr3(RendererRD::FSR3Effect *p_effect) {
+	if (fsr3_context == nullptr) {
+		fsr3_context = p_effect->create_context(render_buffers->get_internal_size(), render_buffers->get_target_size());
 	}
 }
 
@@ -131,9 +131,9 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
 		cluster_builder = nullptr;
 	}
 
-	if (fsr2_context) {
-		memdelete(fsr2_context);
-		fsr2_context = nullptr;
+	if (fsr3_context) {
+		memdelete(fsr3_context);
+		fsr3_context = nullptr;
 	}
 
 #ifdef METAL_MFXTEMPORAL_ENABLED
@@ -2569,23 +2569,23 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	if (rb_data.is_valid() && (using_upscaling || using_taa)) {
 		if (scale_type == SCALE_FSR2) {
-			rb_data->ensure_fsr2(fsr2_effect);
+			rb_data->ensure_fsr3(fsr3_effect);
 
 			RID exposure;
 			if (RSG::camera_attributes->camera_attributes_uses_auto_exposure(p_render_data->camera_attributes)) {
 				exposure = luminance->get_current_luminance_buffer(rb);
 			}
 
-			RD::get_singleton()->draw_command_begin_label("FSR2");
-			RENDER_TIMESTAMP("FSR2");
+			RD::get_singleton()->draw_command_begin_label("FSR3");
+			RENDER_TIMESTAMP("FSR3");
 
 			for (uint32_t v = 0; v < rb->get_view_count(); v++) {
 				real_t fov = p_render_data->scene_data->cam_projection.get_fov();
 				real_t aspect = p_render_data->scene_data->cam_projection.get_aspect();
 				real_t fovy = p_render_data->scene_data->cam_projection.get_fovy(fov, 1.0 / aspect);
 				Vector2 jitter = p_render_data->scene_data->taa_jitter * Vector2(rb->get_internal_size()) * 0.5f;
-				RendererRD::FSR2Effect::Parameters params;
-				params.context = rb_data->get_fsr2_context();
+				RendererRD::FSR3Effect::Parameters params;
+				params.context = rb_data->get_fsr3_context();
 				params.internal_size = rb->get_internal_size();
 				params.sharpness = CLAMP(1.0f - (rb->get_fsr_sharpness() / 2.0f), 0.0f, 1.0f);
 				params.color = rb->get_internal_texture(v);
@@ -2598,7 +2598,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				params.z_far = p_render_data->scene_data->z_far;
 				params.fovy = fovy;
 				params.jitter = jitter;
-				params.delta_time = float(time_step);
+				params.delta_time = float(time_step * 1000.0); // Milliseconds (FidelityFX frameTimeDelta); upstream passed seconds.
 				params.reset_accumulation = false; // FIXME: The engine does not provide a way to reset the accumulation.
 
 				Projection correction;
@@ -2610,7 +2610,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				const Transform3D &cur_transform = p_render_data->scene_data->cam_transform;
 				params.reprojection = (correction * prev_proj) * prev_transform.affine_inverse() * cur_transform * (correction * cur_proj).inverse();
 
-				fsr2_effect->upscale(params);
+				fsr3_effect->upscale(params);
 			}
 
 			RD::get_singleton()->draw_command_end_label();
@@ -5392,7 +5392,7 @@ RenderForwardClustered::RenderForwardClustered() {
 	_update_global_pipeline_data_requirements_from_project();
 
 	taa = memnew(RendererRD::TAA);
-	fsr2_effect = memnew(RendererRD::FSR2Effect);
+	fsr3_effect = memnew(RendererRD::FSR3Effect);
 	ss_effects = memnew(RendererRD::SSEffects);
 #ifdef METAL_MFXTEMPORAL_ENABLED
 	motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
@@ -5411,9 +5411,9 @@ RenderForwardClustered::~RenderForwardClustered() {
 		taa = nullptr;
 	}
 
-	if (fsr2_effect) {
-		memdelete(fsr2_effect);
-		fsr2_effect = nullptr;
+	if (fsr3_effect) {
+		memdelete(fsr3_effect);
+		fsr3_effect = nullptr;
 	}
 
 #ifdef METAL_MFXTEMPORAL_ENABLED

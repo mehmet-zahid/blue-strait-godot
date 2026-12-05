@@ -29,6 +29,27 @@ Files extracted from upstream source:
 - `license.txt`
 
 
+## amd-fsr3
+
+- Upstream: https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK
+- Version: 1.1.4 (FSR 3.1.4 upscaler; Blue Strait fork, replaces amd-fsr2 in the build)
+- License: MIT
+
+Files extracted from upstream source:
+
+- `sdk/include/FidelityFX/host/ffx_{assert,error,interface,message,types,util,fsr3upscaler}.h` as `include/FidelityFX/host`
+- `sdk/include/FidelityFX/gpu`: `ffx_*.h`, the `fsr3upscaler`, `spd` and `fsr1` folders and the
+  `ffx_fsr3upscaler_*_pass.glsl` files, as `include/FidelityFX/gpu`
+- `sdk/src/components/fsr3upscaler/ffx_fsr3upscaler.cpp` and `ffx_fsr3upscaler_private.h`
+- `sdk/src/shared/ffx_{assert,message,object_management}.cpp` and `ffx_object_management.h`
+- `LICENSE.txt`
+
+Patches:
+
+- `0001-godot-build-and-options.patch` (non-MSVC build, relative includes, Godot's reprojection matrix and
+  reactive mask clamp / derived motion vector options as in amd-fsr2, samplers in set 0 and resources in
+  set 1, luma history storage format)
+
 ## amd-fsr2
 
 - Upstream: https://github.com/GPUOpen-Effects/FidelityFX-FSR2
