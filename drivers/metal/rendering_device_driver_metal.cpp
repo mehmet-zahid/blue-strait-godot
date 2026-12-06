@@ -2218,6 +2218,7 @@ RDD::PipelineID RenderingDeviceDriverMetal::render_pipeline_create(
 	pipeline->raster_state.depth_stencil = pipeline->depth_stencil.get();
 
 	// Blend state.
+	bool has_color_write = false;
 	{
 		for (uint32_t i = 0; i < p_color_attachments.size(); i++) {
 			if (p_color_attachments[i] == ATTACHMENT_UNUSED) {
@@ -2251,6 +2252,9 @@ RDD::PipelineID RenderingDeviceDriverMetal::render_pipeline_create(
 				writeMask |= MTL::ColorWriteMaskAlpha;
 			}
 			ca_desc->setWriteMask(writeMask);
+			if (ca_desc->pixelFormat() != MTL::PixelFormatInvalid && writeMask != MTL::ColorWriteMaskNone) {
+				has_color_write = true;
+			}
 		}
 
 		pipeline->raster_state.blend.r = p_blend_state.blend_constant.r;
@@ -2327,10 +2331,11 @@ RDD::PipelineID RenderingDeviceDriverMetal::render_pipeline_create(
 			archive_hits += 1;
 		} else {
 			archive_misses += 1;
-			// blue_strait: a pipeline without a fragment function (depth prepass, shadows) cannot be serialized:
-			// one such entry makes serializeToURL fail for the whole archive ("expecting 'fragment' stage"). Those
-			// compile fast and stay in the OS's own Metal cache, so they are left out.
-			if (shader->frag) {
+			// blue_strait: a pipeline without a fragment function — or a depth-only/shadow pipeline whose
+			// fragment function can be specialized away (e.g. dither_visibility_fade == 0) — cannot be
+			// serialized: one such entry makes serializeToURL fail for the whole archive ("expecting
+			// 'fragment' stage"). Those compile fast and stay in the OS's own Metal cache, so they are left out.
+			if (shader->frag && has_color_write && desc->isRasterizationEnabled()) {
 				if (arc->addRenderPipelineFunctions(desc.get(), &error)) {
 					archive_count += 1;
 				} else {

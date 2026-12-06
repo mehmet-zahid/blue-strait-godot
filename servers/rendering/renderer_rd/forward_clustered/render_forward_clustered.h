@@ -274,6 +274,7 @@ private:
 
 	// When changing any of these enums, remember to change the corresponding enums in the shader files as well.
 	enum {
+		INSTANCE_DATA_FLAG_FADE_INVERT = 1 << 1,
 		INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT = 1 << 2,
 		INSTANCE_DATA_FLAGS_DYNAMIC = 1 << 3,
 		INSTANCE_DATA_FLAGS_NON_UNIFORM_SCALE = 1 << 4,
@@ -553,6 +554,7 @@ private:
 		uint32_t flags = 0;
 		uint32_t surface_index = 0;
 		bool uses_lightmap_specular = false;
+		bool dither_fade = false;
 		uint32_t color_pass_inclusion_mask = 0;
 
 		void *surface = nullptr;
@@ -674,6 +676,7 @@ private:
 
 	GlobalPipelineData global_pipeline_data_compiled = {};
 	GlobalPipelineData global_pipeline_data_required = {};
+	bool dithered_visibility_fade = false;
 
 	typedef Pair<SceneShaderForwardClustered::ShaderData *, SceneShaderForwardClustered::ShaderData::PipelineKey> ShaderPipelinePair;
 

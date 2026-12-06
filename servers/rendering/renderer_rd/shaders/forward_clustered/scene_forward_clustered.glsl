@@ -1214,7 +1214,7 @@ void fragment_shader(in SceneData scene_data) {
 	float ao = 1.0;
 	float ao_light_affect = 0.0;
 
-	float alpha_highp = float(instances.data[instance_index].flags >> INSTANCE_FLAGS_FADE_SHIFT) / float(255.0);
+	float alpha_highp = sc_dither_visibility_fade() ? 1.0 : (float(instances.data[instance_index].flags >> INSTANCE_FLAGS_FADE_SHIFT) / float(255.0));
 
 #ifdef TANGENT_USED
 	vec3 binormal = binormal_interp;
@@ -1414,6 +1414,25 @@ void fragment_shader(in SceneData scene_data) {
 	}
 #endif // MODE_RENDER_MATERIAL
 #endif // ALPHA_HASH_USED
+
+#ifndef MODE_RENDER_MATERIAL
+	if (sc_dither_visibility_fade()) {
+		float fade_v = float(instances.data[instance_index].flags >> INSTANCE_FLAGS_FADE_SHIFT) / 255.0;
+		if (fade_v < 0.999) {
+			ivec2 q = ivec2(gl_FragCoord.xy) & 3;
+			const float bayer[16] = float[16](
+					0.0, 8.0, 2.0, 10.0,
+					12.0, 4.0, 14.0, 6.0,
+					3.0, 11.0, 1.0, 9.0,
+					15.0, 7.0, 13.0, 5.0);
+			float dth = (bayer[q.x + q.y * 4] + 0.5) / 16.0;
+			bool inv = bool(instances.data[instance_index].flags & INSTANCE_FLAGS_FADE_INVERT);
+			if (inv ? (1.0 - fade_v > dth) : (fade_v <= dth)) {
+				discard;
+			}
+		}
+	}
+#endif // !MODE_RENDER_MATERIAL
 
 // If we are not edge antialiasing, we need to remove the output alpha channel from scissor and hash
 #if (defined(ALPHA_SCISSOR_USED) || defined(ALPHA_HASH_USED)) && !defined(ALPHA_ANTIALIASING_EDGE_USED) && !defined(MODE_RENDER_MATERIAL)

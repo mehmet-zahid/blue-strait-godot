@@ -3699,6 +3699,8 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/16_bits", true);
 	// blue_strait: far cascades re-rendered every N frames, staggered (Forward+). 1 = every frame (upstream).
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/far_cascade_update_interval", PROPERTY_HINT_RANGE, "1,8"), 1);
+	// blue_strait: opaque VISIBILITY_RANGE_FADE_SELF stays in opaque+depth pass with complementary 4x4 Bayer dither (Forward+).
+	GLOBAL_DEF_RST(PropertyInfo(Variant::BOOL, "rendering/visibility/dithered_visibility_fade"), false);
 
 	GLOBAL_DEF_RST(PropertyInfo(Variant::BOOL, "rendering/lights_and_shadows/multi_bounce_occlusion/enabled"), false);
 

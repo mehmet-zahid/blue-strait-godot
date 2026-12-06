@@ -432,6 +432,9 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 		pipeline_specialization.multimesh_has_color = bool(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH_HAS_COLOR);
 		pipeline_specialization.multimesh_has_custom_data = bool(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH_HAS_CUSTOM_DATA);
 		pipeline_specialization.material_feedback = p_params->use_material_feedback && surf->material->material_feedback_rid.is_valid();
+		if constexpr (p_pass_mode == PASS_MODE_COLOR || p_pass_mode == PASS_MODE_DEPTH || p_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS || p_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS_VOXEL_GI) {
+			pipeline_specialization.dither_visibility_fade = surf->dither_fade;
+		}
 
 		if constexpr (p_pass_mode == PASS_MODE_COLOR) {
 			pipeline_specialization.use_light_soft_shadows = element_info.uses_softshadow;
@@ -997,6 +1000,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 		bool uses_gi = false;
 		bool uses_motion = false;
 		float fade_alpha = 1.0;
+		bool fade_invert = false;
 
 		if (inst->fade_near || inst->fade_far) {
 			float fade_dist = inst->transformed_aabb.get_center().distance_to(p_render_data->scene_data->cam_transform.origin);
@@ -1005,12 +1009,16 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 				fade_alpha = Math::smoothstep(0.0f, 1.0f, 1.0f - (fade_dist - inst->fade_far_begin) / (inst->fade_far_end - inst->fade_far_begin));
 			} else if (inst->fade_near && fade_dist < inst->fade_near_end) {
 				fade_alpha = Math::smoothstep(0.0f, 1.0f, (fade_dist - inst->fade_near_begin) / (inst->fade_near_end - inst->fade_near_begin));
+				fade_invert = true;
 			}
 		}
 
 		fade_alpha *= inst->force_alpha * inst->parent_fade_alpha;
 
-		flags = (flags & ~INSTANCE_DATA_FLAGS_FADE_MASK) | (uint32_t(fade_alpha * 255.0) << INSTANCE_DATA_FLAGS_FADE_SHIFT);
+		flags = (flags & ~(INSTANCE_DATA_FLAGS_FADE_MASK | INSTANCE_DATA_FLAG_FADE_INVERT)) | (uint32_t(fade_alpha * 255.0) << INSTANCE_DATA_FLAGS_FADE_SHIFT);
+		if (fade_invert) {
+			flags |= INSTANCE_DATA_FLAG_FADE_INVERT;
+		}
 
 		if (p_render_list == RENDER_LIST_OPAQUE) {
 			// Setup GI
@@ -1160,7 +1168,9 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 				bool force_alpha = false;
 #endif
 
-				if (fade_alpha < FADE_ALPHA_PASS_THRESHOLD) {
+				bool dither_fade = dithered_visibility_fade && (fade_alpha < FADE_ALPHA_PASS_THRESHOLD) && ((surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA) == 0);
+				surf->dither_fade = dither_fade;
+				if (!dither_fade && fade_alpha < FADE_ALPHA_PASS_THRESHOLD) {
 					force_alpha = true;
 				}
 
@@ -4969,7 +4979,7 @@ void RenderForwardClustered::_mesh_generate_all_pipelines_for_surface_cache(Geom
 	surface.shader_shadow = p_surface_cache->shader_shadow;
 	surface.instanced = p_surface_cache->owner->mesh_instance.is_valid();
 	surface.uses_opaque = !uses_alpha_pass;
-	surface.uses_transparent = uses_alpha_pass || uses_fade;
+	surface.uses_transparent = uses_alpha_pass || (uses_fade && !dithered_visibility_fade);
 	surface.uses_depth = (p_surface_cache->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE | GeometryInstanceSurfaceDataCache::FLAG_PASS_SHADOW)) != 0;
 	surface.can_use_lightmap = p_surface_cache->owner->lightmap_instance.is_valid() || p_surface_cache->owner->lightmap_sh;
 	_mesh_compile_pipelines_for_surface(surface, p_global, RSE::PIPELINE_SOURCE_SURFACE);
@@ -5240,6 +5250,7 @@ void RenderForwardClustered::_update_shader_quality_settings() {
 
 RenderForwardClustered::RenderForwardClustered() {
 	singleton = this;
+	dithered_visibility_fade = GLOBAL_GET("rendering/visibility/dithered_visibility_fade");
 
 	/* SCENE SHADER */
 
