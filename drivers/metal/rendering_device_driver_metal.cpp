@@ -1636,45 +1636,63 @@ String RenderingDeviceDriverMetal::_pipeline_get_cache_path() const {
 	if (Engine::get_singleton()->is_editor_hint()) {
 		path += ".editor";
 	}
-	// v2: archives written before vertex-only pipelines were left out cannot be saved again (see pipeline creation).
-	path += ".v2.cache";
+	// v3: sharded archives — loaded shards stay read-only while each session serializes only a fresh in-memory
+	// delta shard, avoiding Apple gpuarchiver's re-pack bug when appending to an archive loaded from disk.
+	path += ".v3";
 
 	return path;
 }
 
-// blue_strait: the Metal pipeline cache, an MTLBinaryArchive of GPU binaries (upstream left it off with a TODO
-// since its move to metal-cpp). The driver keeps its own file (_pipeline_get_cache_path) instead of the
-// RenderingDevice's blob: `p_data` is ignored and pipeline_cache_serialize() writes the archive itself.
-// A pipeline is first looked up in the archive alone (FailOnBinaryArchiveMiss); only a miss compiles and is added,
-// so nothing is compiled twice (blue_strait/ROADMAP.md 0.7).
+// blue_strait: the Metal pipeline cache, a sharded set of MTLBinaryArchives of GPU binaries (upstream left it off
+// with a TODO since its move to metal-cpp). The driver keeps its own files (_pipeline_get_cache_path + ".<n>.cache")
+// instead of the RenderingDevice's blob: `p_data` is ignored and pipeline_cache_serialize() writes only the fresh
+// session delta shard. Loaded shards remain strictly read-only so Apple's gpuarchiver never fails re-packing
+// previously archived pipelines across presets/maps. A pipeline is looked up across all shards first
+// (FailOnBinaryArchiveMiss); only a miss compiles and is added to the fresh delta shard (blue_strait/ROADMAP.md 0.7).
 bool RenderingDeviceDriverMetal::pipeline_cache_create(const Vector<uint8_t> &p_data) {
-	String path = _pipeline_get_cache_path();
-	DirAccess::make_dir_recursive_absolute(path.get_base_dir());
-	bool existed = FileAccess::exists(path);
-	NS::SharedPtr<MTL::BinaryArchiveDescriptor> desc = NS::TransferPtr(MTL::BinaryArchiveDescriptor::alloc()->init());
-	if (existed) {
-		desc->setUrl(NS::URL::fileURLWithPath(conv::to_nsstring(path)));
+	String base = _pipeline_get_cache_path();
+	DirAccess::make_dir_recursive_absolute(base.get_base_dir());
+	loaded_archives.clear();
+	archive_shard_index = 0;
+	for (uint32_t i = 0; i < MAX_ARCHIVE_SHARDS; i++) {
+		String shard_path = vformat("%s.%d.cache", base, i);
+		if (!FileAccess::exists(shard_path)) {
+			continue;
+		}
+		NS::SharedPtr<MTL::BinaryArchiveDescriptor> sdesc = NS::TransferPtr(MTL::BinaryArchiveDescriptor::alloc()->init());
+		sdesc->setUrl(NS::URL::fileURLWithPath(conv::to_nsstring(shard_path)));
+		NS::Error *serr = nullptr;
+		NS::SharedPtr<MTL::BinaryArchive> loaded = NS::TransferPtr(device->newBinaryArchive(sdesc.get(), &serr));
+		if (loaded) {
+			loaded_archives.push_back(loaded);
+			archive_shard_index = i + 1;
+		} else {
+			print_verbose(vformat("Metal pipeline archive shard %s unreadable (%s); removing.", shard_path,
+					serr ? String(serr->localizedDescription()->utf8String()) : String("unknown error")));
+			DirAccess::remove_absolute(shard_path);
+		}
 	}
+	NS::SharedPtr<MTL::BinaryArchiveDescriptor> desc = NS::TransferPtr(MTL::BinaryArchiveDescriptor::alloc()->init());
 	NS::Error *error = nullptr;
 	archive = NS::TransferPtr(device->newBinaryArchive(desc.get(), &error));
-	if (!archive && existed) { // unreadable (another OS build, a torn write): start over
-		print_verbose(vformat("Metal pipeline archive at %s could not be read (%s); starting a new one.", path,
-				error ? String(error->localizedDescription()->utf8String()) : String("unknown error")));
-		DirAccess::remove_absolute(path);
-		desc->setUrl(nullptr);
-		error = nullptr;
-		existed = false;
-		archive = NS::TransferPtr(device->newBinaryArchive(desc.get(), &error));
-	}
 	if (!archive) {
 		print_error(vformat("Metal pipeline archive disabled: %s", error ? String(error->localizedDescription()->utf8String()) : String("unknown error")));
+		loaded_archives.clear();
+		archive_array = nullptr;
 		return false;
 	}
+	LocalVector<const NS::Object *> raw_arcs;
+	raw_arcs.push_back(archive.get());
+	for (const NS::SharedPtr<MTL::BinaryArchive> &la : loaded_archives) {
+		raw_arcs.push_back(la.get());
+	}
+	archive_array = NS::TransferPtr(NS::Array::array(raw_arcs.ptr(), raw_arcs.size())->retain());
 	archive_count = 0;
+	archive_saved_count = 0;
 	archive_hits = 0;
 	archive_misses = 0;
 	archive_save_failed = false;
-	print_verbose(vformat("Metal pipeline archive %s: %s", existed ? "loaded" : "created", path));
+	print_verbose(vformat("Metal pipeline archive ready: %d shard(s) loaded, delta slot %d (%s.*.cache)", loaded_archives.size(), archive_shard_index, base));
 	return true;
 }
 
@@ -1682,6 +1700,8 @@ void RenderingDeviceDriverMetal::pipeline_cache_free() {
 	if (archive) {
 		print_verbose(vformat("Metal pipeline archive this run: %d from the archive, %d compiled", archive_hits, archive_misses));
 	}
+	archive_array = nullptr;
+	loaded_archives.clear();
 	archive = nullptr;
 }
 
@@ -1696,10 +1716,10 @@ Vector<uint8_t> RenderingDeviceDriverMetal::pipeline_cache_serialize() {
 		return Vector<uint8_t>();
 	}
 	MutexLock lock(archive_mutex);
-	if (archive_save_failed) {
+	if (archive_save_failed || archive_count == 0 || archive_count == archive_saved_count || archive_shard_index >= MAX_ARCHIVE_SHARDS) {
 		return Vector<uint8_t>();
 	}
-	String path = _pipeline_get_cache_path();
+	String path = vformat("%s.%d.cache", _pipeline_get_cache_path(), archive_shard_index);
 	// Written next to it, then moved over it: a quit during the write never leaves a torn archive.
 	String tmp = path + ".tmp";
 	NS::Error *error = nullptr;
@@ -1707,16 +1727,15 @@ Vector<uint8_t> RenderingDeviceDriverMetal::pipeline_cache_serialize() {
 		DirAccess::remove_absolute(path);
 		Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
 		da->rename(tmp, path);
-		print_verbose(vformat("Metal pipeline archive saved: %d new pipelines this run, %d from the archive, %d compiled", archive_count, archive_hits, archive_misses));
+		archive_saved_count = archive_count;
+		print_verbose(vformat("Metal pipeline archive saved shard %d: %d new pipelines this run, %d from the archive, %d compiled", archive_shard_index, archive_count, archive_hits, archive_misses));
 	} else {
-		// An archive that cannot be written once never can (an entry the archiver rejects stays in it): drop the
-		// file so the next run builds a fresh one, and stop trying for this run.
+		// Never delete previously validated read-only shards: only drop this session's failed delta file.
 		archive_save_failed = true;
 		DirAccess::remove_absolute(tmp);
-		DirAccess::remove_absolute(path);
-		print_error(vformat("Metal pipeline archive not saved (%s); the next run starts a new one.", error ? String(error->localizedDescription()->utf8String()) : String("unknown error")));
+		print_error(vformat("Metal pipeline archive shard %d not saved (%s); existing shards kept.", archive_shard_index, error ? String(error->localizedDescription()->utf8String()) : String("unknown error")));
 	}
-	return Vector<uint8_t>(); // the driver keeps its own file; the RenderingDevice writes nothing
+	return Vector<uint8_t>(); // the driver keeps its own files; the RenderingDevice writes nothing
 }
 
 #pragma mark - Rendering
@@ -2303,12 +2322,12 @@ RDD::PipelineID RenderingDeviceDriverMetal::render_pipeline_create(
 
 	MTL::PipelineOption options = MTL::PipelineOptionNone;
 	MTL::BinaryArchive *arc = archive.get();
+	NS::Array *arcs = archive_array.get();
 	NS::Error *error = nullptr;
 	bool from_archive = false;
-	if (arc) {
-		NS::SharedPtr<NS::Array> archives = NS::TransferPtr(NS::Array::array(reinterpret_cast<NS::Object *const *>(&arc), 1)->retain());
-		desc->setBinaryArchives(archives.get());
-		// blue_strait: the archive alone first; a miss fails fast and is compiled below.
+	if (arcs) {
+		desc->setBinaryArchives(arcs);
+		// blue_strait: the archive shards alone first; a miss fails fast and is compiled below.
 		pipeline->state = NS::TransferPtr(device->newRenderPipelineState(desc.get(), options | MTL::PipelineOptionFailOnBinaryArchiveMiss, nullptr, &error));
 		from_archive = pipeline->state && error == nullptr;
 		if (!from_archive) {
@@ -2335,7 +2354,7 @@ RDD::PipelineID RenderingDeviceDriverMetal::render_pipeline_create(
 			// fragment function can be specialized away (e.g. dither_visibility_fade == 0) — cannot be
 			// serialized: one such entry makes serializeToURL fail for the whole archive ("expecting
 			// 'fragment' stage"). Those compile fast and stay in the OS's own Metal cache, so they are left out.
-			if (shader->frag && has_color_write && desc->isRasterizationEnabled()) {
+			if (shader->frag && has_color_write && desc->isRasterizationEnabled() && archive_shard_index < MAX_ARCHIVE_SHARDS) {
 				if (arc->addRenderPipelineFunctions(desc.get(), &error)) {
 					archive_count += 1;
 				} else {
@@ -2414,13 +2433,13 @@ RDD::PipelineID RenderingDeviceDriverMetal::compute_pipeline_create(ShaderID p_s
 
 	MTL::PipelineOption options = MTL::PipelineOptionNone;
 	MTL::BinaryArchive *arc = archive.get();
+	NS::Array *arcs = archive_array.get();
 	NS::Error *error = nullptr;
 	NS::SharedPtr<MTL::ComputePipelineState> state;
 	bool from_archive = false;
-	if (arc) {
-		NS::SharedPtr<NS::Array> archives = NS::TransferPtr(NS::Array::array(reinterpret_cast<NS::Object *const *>(&arc), 1)->retain());
-		desc->setBinaryArchives(archives.get());
-		// blue_strait: the archive alone first; a miss fails fast and is compiled below.
+	if (arcs) {
+		desc->setBinaryArchives(arcs);
+		// blue_strait: the archive shards alone first; a miss fails fast and is compiled below.
 		state = NS::TransferPtr(device->newComputePipelineState(desc.get(), options | MTL::PipelineOptionFailOnBinaryArchiveMiss, nullptr, &error));
 		from_archive = state && error == nullptr;
 		if (!from_archive) {
@@ -2445,10 +2464,12 @@ RDD::PipelineID RenderingDeviceDriverMetal::compute_pipeline_create(ShaderID p_s
 			archive_hits += 1;
 		} else {
 			archive_misses += 1;
-			if (arc->addComputePipelineFunctions(desc.get(), &error)) {
-				archive_count += 1;
-			} else {
-				print_error(error->localizedDescription()->utf8String());
+			if (archive_shard_index < MAX_ARCHIVE_SHARDS) {
+				if (arc->addComputePipelineFunctions(desc.get(), &error)) {
+					archive_count += 1;
+				} else {
+					print_error(error->localizedDescription()->utf8String());
+				}
 			}
 		}
 	}

@@ -98,14 +98,19 @@ protected:
 	RDD::FragmentShadingRateCapabilities fsr_capabilities;
 	RDD::FragmentDensityMapCapabilities fdm_capabilities;
 
-	NS::SharedPtr<MTL::BinaryArchive> archive;
+	static constexpr uint32_t MAX_ARCHIVE_SHARDS = 8;
+	NS::SharedPtr<MTL::BinaryArchive> archive; // fresh writable delta archive for this session
+	Vector<NS::SharedPtr<MTL::BinaryArchive>> loaded_archives; // read-only shards loaded from disk
+	NS::SharedPtr<NS::Array> archive_array; // [archive, loaded_archives...] passed to pipeline descriptors
+	uint32_t archive_shard_index = 0; // next free shard slot [0..MAX_ARCHIVE_SHARDS)
 	uint32_t archive_count = 0;
+	uint32_t archive_saved_count = 0;
 	// blue_strait: adding to and serializing the archive happen from pipeline-compile worker threads and the
 	// pipeline cache save task; one at a time.
 	Mutex archive_mutex;
 	uint32_t archive_hits = 0;
 	uint32_t archive_misses = 0;
-	bool archive_save_failed = false; // a save failed this run: the file was removed, the next run starts over
+	bool archive_save_failed = false;
 	// DEV: When true, attempting to create a pipeline will fail if it cannot use the archive.
 	bool archive_fail_on_miss = false;
 
