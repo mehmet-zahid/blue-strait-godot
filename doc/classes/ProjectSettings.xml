@@ -3196,6 +3196,9 @@
 		<member name="rendering/visibility/dithered_visibility_fade" type="bool" setter="" getter="" default="false">
 			Blue Strait: renders opaque instances using [constant GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF] in the opaque and depth pre-passes with a complementary 4x4 Bayer screen-door dither instead of moving them to the transparent pass. Eliminates X-ray self-bleeding and LOD/HLOD cross-fade holes without disabling early-Z on non-fading geometry. Forward+ only.
 		</member>
+		<member name="rendering/blue_strait/half_res_vfx" type="bool" setter="" getter="" default="false">
+			Blue Strait: renders transparent spatial shaders marked with [code]render_mode half_res[/code] into a dedicated single-sampled half-resolution HDR target with downsampled Reverse-Z depth, then composites them back into the main color buffer using a depth-aware joint bilateral upsample. Cuts high-overdraw smoke/explosion fill cost by 4x-16x under MSAA. Forward+ only.
+		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/size" type="int" setter="" getter="" default="4096">
 			The directional shadow's size in pixels. Higher values will result in sharper shadows, at the cost of performance. The value is rounded up to the nearest power of 2.
 		</member>

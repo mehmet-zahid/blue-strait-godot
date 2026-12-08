@@ -96,6 +96,8 @@ public:
 		PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS = 1 << 4,
 		PIPELINE_COLOR_PASS_FLAG_OPTIONS = 5,
 		PIPELINE_COLOR_PASS_FLAG_COMBINATIONS = 1 << PIPELINE_COLOR_PASS_FLAG_OPTIONS,
+		// blue_strait: pipeline-only flag (does not add shader variants); selects 1-attachment premultiplied transmittance blend state.
+		PIPELINE_COLOR_PASS_FLAG_HALF_RES = 1 << 5,
 	};
 
 	struct ShaderSpecialization {
@@ -272,6 +274,7 @@ public:
 		bool uses_world_coordinates = false;
 		bool uses_screen_texture_mipmaps = false;
 		bool uses_z_clip_scale = false;
+		bool uses_half_res = false;
 		RSE::CullMode cull_mode = RSE::CULL_MODE_DISABLED;
 
 		bool stencil_enabled = false;

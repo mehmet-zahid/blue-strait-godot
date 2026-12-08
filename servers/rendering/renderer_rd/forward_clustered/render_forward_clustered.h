@@ -38,7 +38,10 @@
 #include "servers/rendering/renderer_rd/effects/ss_effects.h"
 #include "servers/rendering/renderer_rd/effects/taa.h"
 #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h"
+#include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
+#include "servers/rendering/renderer_rd/shaders/effects/half_res_vfx_composite.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/half_res_vfx_depth.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/best_fit_normal.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/integrate_dfg.glsl.gen.h"
 
@@ -54,6 +57,8 @@
 #define RB_TEX_NORMAL_ROUGHNESS_MSAA SNAME("normal_roughness_msaa")
 #define RB_TEX_VOXEL_GI SNAME("voxel_gi")
 #define RB_TEX_VOXEL_GI_MSAA SNAME("voxel_gi_msaa")
+#define RB_TEX_HALF_RES_COLOR SNAME("half_res_vfx_color")
+#define RB_TEX_HALF_RES_DEPTH SNAME("half_res_vfx_depth")
 
 namespace RendererSceneRenderImplementation {
 
@@ -79,6 +84,7 @@ class RenderForwardClustered : public RendererSceneRenderRD {
 		RENDER_LIST_OPAQUE, //used for opaque objects
 		RENDER_LIST_MOTION, //used for opaque objects with motion
 		RENDER_LIST_ALPHA, //used for transparent objects
+		RENDER_LIST_ALPHA_HALF, //blue_strait: half-resolution transparent VFX objects
 		RENDER_LIST_SECONDARY, //used for shadows and other objects
 		RENDER_LIST_MAX
 	};
@@ -143,6 +149,14 @@ public:
 		RID get_voxelgi(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_VOXEL_GI, p_layer, 0); }
 		RID get_voxelgi_msaa(uint32_t p_layer) { return render_buffers->get_texture_slice(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_VOXEL_GI_MSAA, p_layer, 0); }
 
+		void ensure_half_res_vfx();
+		Size2i get_half_res_vfx_size() const;
+		RID get_half_res_vfx_color() const { return render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_HALF_RES_COLOR); }
+		RID get_half_res_vfx_depth() const { return render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_HALF_RES_DEPTH); }
+		RID get_half_res_vfx_fb();
+		RID get_half_res_vfx_depth_fb();
+		RID get_color_no_depth_fb();
+
 		void ensure_fsr3(RendererRD::FSR3Effect *p_effect);
 		RendererRD::FSR3Context *get_fsr3_context() const { return fsr3_context; }
 
@@ -166,6 +180,10 @@ public:
 		static uint32_t get_normal_roughness_usage_bits(bool p_resolve, bool p_msaa, bool p_storage);
 		static RD::DataFormat get_voxelgi_format();
 		static uint32_t get_voxelgi_usage_bits(bool p_resolve, bool p_msaa, bool p_storage);
+		static RD::DataFormat get_half_res_color_format();
+		static uint32_t get_half_res_color_usage_bits();
+		static RD::DataFormat get_half_res_depth_format();
+		static uint32_t get_half_res_depth_usage_bits();
 	};
 
 private:
@@ -198,6 +216,27 @@ private:
 		RID lut2_texture;
 	} ltc;
 
+	struct HalfResVFX {
+		struct DepthPushConstant {
+			int32_t full_size[2];
+			int32_t pad[2];
+		};
+
+		struct CompositePushConstant {
+			int32_t half_size[2];
+			int32_t full_size[2];
+			float inv_proj_zw[4];
+		};
+
+		HalfResVfxDepthShaderRD depth_shader;
+		RID depth_shader_version;
+		PipelineCacheRD depth_pipeline;
+
+		HalfResVfxCompositeShaderRD composite_shader;
+		RID composite_shader_version;
+		PipelineCacheRD composite_pipeline;
+	} half_res_vfx;
+
 	enum PassMode {
 		PASS_MODE_COLOR,
 		PASS_MODE_SHADOW,
@@ -215,6 +254,7 @@ private:
 		COLOR_PASS_FLAG_SEPARATE_SPECULAR = 1 << 1,
 		COLOR_PASS_FLAG_MULTIVIEW = 1 << 2,
 		COLOR_PASS_FLAG_MOTION_VECTORS = 1 << 3,
+		COLOR_PASS_FLAG_HALF_RES = 1 << 4,
 	};
 
 	struct GeometryInstanceSurfaceDataCache;
@@ -421,7 +461,7 @@ private:
 		uint32_t max_lightmaps;
 		RID lightmap_buffer;
 
-		MultiUmaBuffer<1u> instance_buffer[RENDER_LIST_MAX] = { MultiUmaBuffer<1u>("RENDER_LIST_OPAQUE"), MultiUmaBuffer<1u>("RENDER_LIST_MOTION"), MultiUmaBuffer<1u>("RENDER_LIST_ALPHA"), MultiUmaBuffer<1u>("RENDER_LIST_SECONDARY") };
+		MultiUmaBuffer<1u> instance_buffer[RENDER_LIST_MAX] = { MultiUmaBuffer<1u>("RENDER_LIST_OPAQUE"), MultiUmaBuffer<1u>("RENDER_LIST_MOTION"), MultiUmaBuffer<1u>("RENDER_LIST_ALPHA"), MultiUmaBuffer<1u>("RENDER_LIST_ALPHA_HALF"), MultiUmaBuffer<1u>("RENDER_LIST_SECONDARY") };
 		InstanceData *curr_gpu_ptr[RENDER_LIST_MAX] = {};
 
 		LightmapCaptureData *lightmap_captures = nullptr;
@@ -462,7 +502,7 @@ private:
 
 	static RenderForwardClustered *singleton;
 
-	uint32_t _setup_environment(const RenderDataRD *p_render_data, bool p_no_fog, const Size2i &p_screen_size, const Size2 &p_viewport_size, const Color &p_default_bg_color, bool p_opaque_render_buffers = false, bool p_apply_alpha_multiplier = false, bool p_pancake_shadows = false);
+	uint32_t _setup_environment(const RenderDataRD *p_render_data, bool p_no_fog, const Size2i &p_screen_size, const Size2 &p_viewport_size, const Color &p_default_bg_color, bool p_opaque_render_buffers = false, bool p_apply_alpha_multiplier = false, bool p_pancake_shadows = false, uint32_t p_cluster_shift_offset = 0);
 	void _setup_voxelgis(const PagedArray<RID> &p_voxelgis);
 	void _setup_lightmaps(const RenderDataRD *p_render_data, const PagedArray<RID> &p_lightmaps, const Transform3D &p_cam_transform);
 
@@ -520,6 +560,7 @@ private:
 			FLAG_USES_PARTICLE_TRAILS = 65536,
 			FLAG_USES_MOTION_VECTOR = 131072,
 			FLAG_USES_STENCIL = 262144,
+			FLAG_PASS_HALF_RES = 524288,
 		};
 
 		union {
@@ -648,6 +689,7 @@ private:
 		bool instanced = false;
 		bool uses_opaque = false;
 		bool uses_transparent = false;
+		bool uses_half_res = false;
 		bool uses_depth = false;
 		bool can_use_lightmap = false;
 	};
@@ -677,6 +719,7 @@ private:
 	GlobalPipelineData global_pipeline_data_compiled = {};
 	GlobalPipelineData global_pipeline_data_required = {};
 	bool dithered_visibility_fade = false;
+	bool half_res_vfx_enabled = false;
 
 	typedef Pair<SceneShaderForwardClustered::ShaderData *, SceneShaderForwardClustered::ShaderData::PipelineKey> ShaderPipelinePair;
 

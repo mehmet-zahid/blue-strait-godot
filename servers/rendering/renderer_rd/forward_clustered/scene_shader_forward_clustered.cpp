@@ -83,6 +83,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	uses_world_coordinates = false;
 	uses_particle_trails = false;
 	uses_z_clip_scale = false;
+	uses_half_res = false;
 
 	int depth_drawi = DEPTH_DRAW_OPAQUE;
 
@@ -121,6 +122,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	actions.render_mode_flags["wireframe"] = &wireframe;
 	actions.render_mode_flags["particle_trails"] = &uses_particle_trails;
 	actions.render_mode_flags["world_vertex_coords"] = &uses_world_coordinates;
+	actions.render_mode_flags["half_res"] = &uses_half_res;
 
 	actions.usage_flag_pointers["ALPHA"] = &uses_alpha;
 	actions.usage_flag_pointers["ALPHA_SCISSOR_THRESHOLD"] = &uses_alpha_clip;
@@ -433,7 +435,39 @@ void SceneShaderForwardClustered::ShaderData::_create_pipeline(PipelineKey p_pip
 
 	RD::PipelineColorBlendState blend_state;
 	if (p_pipeline_key.version == PIPELINE_VERSION_COLOR_PASS) {
-		if (p_pipeline_key.color_pass_flags & PIPELINE_COLOR_PASS_FLAG_TRANSPARENT) {
+		if (p_pipeline_key.color_pass_flags & PIPELINE_COLOR_PASS_FLAG_HALF_RES) {
+			// Half-res VFX accumulation target: 1 color attachment (premultiplied RGB + transmittance T).
+			RD::PipelineColorBlendState::Attachment half_att;
+			half_att.enable_blend = true;
+			half_att.color_blend_op = RD::BLEND_OP_ADD;
+			half_att.alpha_blend_op = RD::BLEND_OP_ADD;
+			switch (BlendMode(blend_mode)) {
+				case BLEND_MODE_ADD: {
+					half_att.src_color_blend_factor = RD::BLEND_FACTOR_SRC_ALPHA;
+					half_att.dst_color_blend_factor = RD::BLEND_FACTOR_ONE;
+					half_att.src_alpha_blend_factor = RD::BLEND_FACTOR_ZERO;
+					half_att.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
+				} break;
+				case BLEND_MODE_PREMULTIPLIED_ALPHA: {
+					half_att.src_color_blend_factor = RD::BLEND_FACTOR_ONE;
+					half_att.dst_color_blend_factor = RD::BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+					half_att.src_alpha_blend_factor = RD::BLEND_FACTOR_ZERO;
+					half_att.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+				} break;
+				case BLEND_MODE_MIX:
+				default: {
+					half_att.src_color_blend_factor = RD::BLEND_FACTOR_SRC_ALPHA;
+					half_att.dst_color_blend_factor = RD::BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+					half_att.src_alpha_blend_factor = RD::BLEND_FACTOR_ZERO;
+					half_att.dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+				} break;
+			}
+			blend_state.attachments = { half_att };
+
+			if (depth_draw == DEPTH_DRAW_OPAQUE) {
+				depth_stencil_state.enable_depth_write = false; //alpha does not draw depth
+			}
+		} else if (p_pipeline_key.color_pass_flags & PIPELINE_COLOR_PASS_FLAG_TRANSPARENT) {
 			if (alpha_antialiasing_mode == ALPHA_ANTIALIASING_ALPHA_TO_COVERAGE) {
 				multisample_state.enable_alpha_to_coverage = true;
 			} else if (alpha_antialiasing_mode == ALPHA_ANTIALIASING_ALPHA_TO_COVERAGE_AND_TO_ONE) {

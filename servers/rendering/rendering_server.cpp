@@ -3701,6 +3701,8 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/far_cascade_update_interval", PROPERTY_HINT_RANGE, "1,8"), 1);
 	// blue_strait: opaque VISIBILITY_RANGE_FADE_SELF stays in opaque+depth pass with complementary 4x4 Bayer dither (Forward+).
 	GLOBAL_DEF_RST(PropertyInfo(Variant::BOOL, "rendering/visibility/dithered_visibility_fade"), false);
+	// blue_strait: render spatial shaders marked with `render_mode half_res` into a half-resolution VFX target with bilateral upsample (Forward+).
+	GLOBAL_DEF_RST(PropertyInfo(Variant::BOOL, "rendering/blue_strait/half_res_vfx"), false);
 
 	GLOBAL_DEF_RST(PropertyInfo(Variant::BOOL, "rendering/lights_and_shadows/multi_bounce_occlusion/enabled"), false);
 
