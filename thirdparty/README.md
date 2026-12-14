@@ -1406,6 +1406,10 @@ Files extracted from upstream source:
 - `source/xatlas/xatlas.{cpp,h}`
 - `LICENSE`
 
+Patches:
+
+- `0001-missing-stdlib-include.patch` ([GH-126238](https://github.com/godotengine/godot/pull/126238))
+
 
 ## zlib
 
