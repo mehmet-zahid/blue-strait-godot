@@ -339,6 +339,12 @@ Sahne: İLK IŞIK, katapultta bekleyen kokpit (gemi 40 km'de), `--cockpit=3d --f
   bir; kamera merkezi basamak yarıçapının %10'undan fazla kayarsa ya da ışık dönerse o basamak hemen güncellenir.
   Oyunda 3: çizim çağrısı 1814 → 1592, kare p50 ~0,4 ms iyi; hızlı uçuşta aralık 1'e göre PSNR medyan 42,5 dB,
   en kötü 37 dB (gözle fark yok).
+- **Hata, oyunda kapatıldı (12 Aralık 2026):** aralık 3'te hızlı jetin kendi gölgesi gövdesinde saniyede 20 kez
+  yanıp sönüyordu. Uzak basamaktaki jet 250 m/sn'de kare başına 4 m ilerler, iki kare eski gölge haritasının altından
+  çıkar (menü filmi, 60 fps kayıt, oyunun `tools/flicker_map.py` ölçümü: tam 3 karelik periyot). Yukarıdaki PSNR
+  ölçümü görmedi: oyuncunun jeti basamak 0'da, uzak basamaklara yalnız öbür jetler ve sinematik kameralar düşer.
+  Oyun ayarı 1'e alındı (`game/project.godot`); kademeli güncelleme yalnız duran düşürenler için doğru. Yeniden
+  açmadan önce: basamakta hareket etmiş bir düşüren varsa o kare zorla çizilmeli ya da aşağıdaki ayrım yapılmalı.
 - **Sonraki adım (gerekirse):** dinamik ve statik gölge düşürenleri ayırmak (arazi, şehir ve ağaç uzak basamağa bir
   kez, jetler her karede üstüne). Kamera hızlı ilerlediği için kaydırmalı (clipmap tarzı) güncelleme gerekir.
   Karmaşıklığı yüksek, B'nin ölçümünden sonra karar verilir.
